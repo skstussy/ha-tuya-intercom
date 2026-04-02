@@ -1,0 +1,12 @@
+{
+  "domain": "tuya_intercom",
+  "name": "Tuya Intercom",
+  "version": "0.1.0",
+  "documentation": "https://github.com/example/tuya_intercom",
+  "issue_tracker": "https://github.com/example/tuya_intercom/issues",
+  "codeowners": ["@openai"],
+  "config_flow": true,
+  "iot_class": "cloud_polling",
+  "requirements": ["requests>=2.31.0"],
+  "loggers": ["custom_components.tuya_intercom"]
+}

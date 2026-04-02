@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Tuya Intercom",
+        "description": "Enter your Tuya cloud project credentials.",
+        "data": {
+          "access_id": "Access ID",
+          "access_secret": "Access Secret",
+          "endpoint": "OpenAPI endpoint"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to Tuya",
+      "unknown": "Unexpected error"
+    }
+  }
+}
