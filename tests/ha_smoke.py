@@ -562,6 +562,20 @@ async def main():
             popup.matched_status(dormant, "other", (), status)
             assert not status
 
+            sender = {"id": 123, "codec": {"codec_type": "audio"}}
+            producer = {"format_name": "tuya/webrtc", "senders": [sender]}
+            assert popup.speaker_packets([producer]) == 0
+            sender["packets"] = 23
+            assert popup.speaker_packets([producer]) == 23
+            assert popup.speaker_packets([producer, producer]) is None
+            assert popup.speaker_packets([dict(producer, format_name="rtsp")]) is None
+            assert (
+                popup.speaker_packets([dict(producer, senders=[sender, sender])])
+                is None
+            )
+            sender["packets"] = "hidden"
+            assert popup.speaker_packets([producer]) is None
+
             # Re-check a playing Tuya alias when the live producer hides its URL.
             async def chunks(_size):
                 yield b"streams:\n  front:\n    - tuya://example.invalid?device_id=sample\n"

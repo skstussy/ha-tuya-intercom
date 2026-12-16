@@ -12,9 +12,17 @@ This experimental service runs in Home Assistant even when dashboards are closed
 
 ## Test from indoors
 
+Start with **Intercom controls → Answering service → Preview here**. Home Assistant generates the same fixed voice sample used for the outdoor test. Only this device plays it. You can leave Live view closed. The preview never requests a microphone, opens a camera connection or takes a call. Tap **Stop preview** or close the section to stop.
+
+The result shows the clip duration and peak level after the **Speaker → Announcement volume** setting. A peak closer to 0 dBFS means a stronger digital signal. The slider scales announcements inside Home Assistant. It leaves Talk, the intercom’s hardware volume and your listening volume unchanged. If the preview sounds clear, voice generation is working.
+
+### Optional outdoor check
+
 1. Use one dashboard. Close other camera views, including Tuya Smart. Select **Live view → Listen** and wait for **Receiving sound**. Leave **Talk** off.
 2. On the same screen, expand **Intercom controls → Answering service**. Check the selected voice, then choose **Test voice at door**. Confirm only when it is appropriate to play a short sentence **outside**. This uses the speaker volume, independent of the phone's listening volume.
-3. Listen for the doorbell microphone to pick up the sentence. Echo cancellation can remove it, so a silent return is inconclusive. **Sent through Live view** means the player finished sending. **Stop sending**, **Talk** or **End call** interrupts the test.
+3. Listen for the doorbell microphone to pick up the sentence. Echo cancellation can remove it, so a silent return is inconclusive. The card checks the outgoing audio when the clip ends. **Stop sending**, **Talk** or **End call** interrupts the test.
+
+**Browser** reports the change in audio packets sent over WebRTC. **go2rtc** reports the change on the matched Tuya audio sender when a single counter is available. A zero count warrants checking that stage. An unavailable count means the path could not be measured. The counts are sampled independently and can include silence or other audio on the same stream. They cannot confirm physical playback.
 
 The test always uses the fixed sentence. For a custom announcement use **Speak via WebRTC**. Both share the current WebRTC Talk sender when Live view is open on the same dashboard. Neither requests your microphone or claims a ring. A player without a usable sender asks you to wait or close Live view. A different phone or tab cannot share this connection.
 

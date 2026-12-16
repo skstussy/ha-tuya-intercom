@@ -18,6 +18,7 @@ const hass = root.hass = {
     if (msg.type === "auth/sign_path") return {path:msg.path};
     if (msg.type === "tuya_intercom/talk_route") return {allowed:true,stream:"front"};
     commands.push(msg.action);
+    if (msg.action === "bridge_status") return {speaker_packets:audibleFrames};
     if (msg.action === "browser_voice") {
       if (msg.message || msg.pipeline !== "jarvis") throw Error("wrong test message");
       const wav = new ArrayBuffer(44+8000);
@@ -165,10 +166,17 @@ async function waitFor(test, stage) {
   card.$("pipeline").replaceChildren(new Option("Jarvis","jarvis"));
   card.$("castText").value = "must not be used";
   window.confirm = () => true;
+  await card.previewVoice();
+  await waitFor(()=>!card.cast,"local preview finished");
+  if (commands.includes("cast") || requests || preview.sender.track || audibleFrames ||
+      !card.$("sampleState").textContent.includes("Peak")) throw Error("preview leaked to door");
   card.$("voiceTest").click();
   await waitFor(()=>audibleFrames > 10 && preview.sender.track,"voice test over existing Talk sender");
   const testTrack = preview.sender.track;
   await waitFor(()=>!card.cast && !preview.sender.track,"voice test detached");
+  const result = card.$("sampleState").textContent;
+  if (!/Browser [1-9]\d* packets/.test(result) || !/go2rtc [1-9]\d* packets/.test(result))
+    throw Error("missing outgoing audio checks " + result);
   if (requests || offers!==1 || testTrack.readyState!=="ended" || player.paused || player.muted ||
       commands.includes("talk") || !commands.includes("end_cast")) throw Error("voice test hijacked Talk");
   audibleFrames = 0;
@@ -260,7 +268,7 @@ async function waitFor(test, stage) {
   if (card.cast || lastTrack.readyState!=="ended") throw Error("End call left voice running");
   if (released!==1 || peak !== 1 || connections || !commands.includes("end") ||
       mic.readyState !== "ended") throw Error("release");
-  report.textContent = "PASS · Jarvis and two Talks, one offer · PCMU 440 Hz · return "+returnHz+" Hz · direct PCM 1250 Hz · " + label;
+  report.textContent = "PASS · "+result+" · Jarvis and two Talks, one offer · PCMU 440 Hz · return "+returnHz+" Hz · direct PCM 1250 Hz · " + label;
 })().catch(e=>report.textContent="FAIL · "+e.message).finally(()=>{
   clearInterval(timer);
   cameraTrack.stop();

@@ -581,15 +581,18 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(preview.signal.aborted, "preview peer closes on dismissal");
   let synthetic = video.clone();
   let sent = false;
+  let localOutput, silent = false, voiceSample;
+  const speakers = {};
   const castActions = [];
   window.AudioContext = class {
+    destination = speakers;
     state = "running";
     currentTime = 0;
     async resume() {}
     async close() {}
-    async decodeAudioData() { return {}; }
+    async decodeAudioData() { return {duration:1.5,getChannelData:()=>[0,silent ? 0 : -0.5]}; }
     createMediaStreamDestination() { return {stream:{getTracks:()=>[synthetic],getAudioTracks:()=>[synthetic]}}; }
-    createBufferSource() { return {connect(){}, disconnect(){}, start(){sent=true;}}; }
+    createBufferSource() { return voiceSample = {connect(node){localOutput=node;}, disconnect(){}, start(){sent=true;}}; }
   };
   hass.callWS = async msg => {
     castActions.push(msg.action);
@@ -598,6 +601,18 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
     return originalWS(msg);
   };
   await card.fetch();
+  field("castText").value="Ignore this for previews";
+  await card.previewVoice();
+  check(sent && localOutput===speakers && castActions.includes("browser_voice") &&
+    !castActions.includes("cast") && rawMic===requests && !peers.size, "local preview only");
+  voiceSample.onended();
+  check(!card.cast && field("sampleState").textContent.includes("Peak -6 dBFS"),"preview peak measurement");
+  silent=true;
+  sent=false;
+  await card.speak(false,true);
+  check(!sent && !castActions.includes("cast") && !card.cast && field("sampleState").textContent.includes("Silent clip"),"reject a silent clip before transmission");
+  silent=false;
+  field("castText").value="";
   await card.speak();
   await settle();
   check(sent && rawMic === requests && castActions.includes("cast") && !castActions.includes("talk"), "voice uses generated track without pickup or microphone");

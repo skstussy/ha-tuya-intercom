@@ -644,6 +644,12 @@ async def door_command(hass, connection, msg):
         device = linked_device_id(hass, entity)
         if device and check(entity, POLICY_CONTROL):
             await discover(hass, device, status=state)
+        if (
+            not user.is_admin
+            or not door.speaker
+            or not check(door.speaker.entity_id, POLICY_CONTROL)
+        ):
+            state.pop("speaker_packets", None)
         connection.send_result(msg["id"], state)
         return
     if action in (

@@ -42,7 +42,7 @@ async def async_setup_popup(hass):
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, talk_route)
-    frontend.add_extra_js_url(hass, f"{URL}?v=0.6.0")
+    frontend.add_extra_js_url(hass, f"{URL}?v=0.6.1")
 
 
 def paired_camera(registry, source_id):
@@ -177,6 +177,30 @@ def bridge_server(hass):
     return server
 
 
+def speaker_packets(producers):
+    """Read the one Tuya audio sender's counter without exposing stream details."""
+    if not isinstance(producers, list) or len(producers) != 1:
+        return None
+    producer = producers[0]
+    if not isinstance(producer, dict) or producer.get("format_name") != "tuya/webrtc":
+        return None
+    senders = producer.get("senders")
+    if not isinstance(senders, list):
+        return None
+    audio = [
+        sender
+        for sender in senders
+        if isinstance(sender, dict)
+        and isinstance(sender.get("codec"), dict)
+        and sender["codec"].get("codec_type") == "audio"
+    ]
+    if len(audio) != 1:
+        return None
+    # go2rtc omits the packets field at zero.
+    count = audio[0].get("packets", 0)
+    return count if type(count) is int and 0 <= count < 2**53 else None
+
+
 def matched_status(streams, device_id, aliases, status):
     """Inspect only the verified producer. No probe, media request or stream action."""
     name, reason = match_stream(streams, device_id, aliases)
@@ -190,6 +214,8 @@ def matched_status(streams, device_id, aliases, status):
                 for p in producers
             ):
                 status.update(state="active", viewers=len(consumers))
+                if (count := speaker_packets(producers)) is not None:
+                    status["speaker_packets"] = count
             elif len(producers) == 1 and "url" in producers[0]:
                 status.update(state="closed", viewers=0)
     return name, reason

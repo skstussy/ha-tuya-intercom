@@ -96,6 +96,10 @@ SD playback adds a 10-second preview, elapsed time and progress based on video t
 
 The dashboard reuses the current WebRTC sender for voice tests, announcements and WebRTC chimes. The answering service keeps a single WebRTC connection for its prompts and can use linked Direct audio for the visitor. Direct audio retries once after a dropout.
 
+## 0.6.1
+
+Preview the fixed voice sample on this device, check its peak level and see outgoing packet counts for WebRTC announcements. The Speaker section labels the announcement volume separately from Live view listening volume.
+
 ### Test coverage
 
 | Check | Evidence |

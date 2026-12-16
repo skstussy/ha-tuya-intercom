@@ -1,14 +1,13 @@
-# Tuya Intercom 0.6.0
+# Tuya Intercom 0.6.1
 
-## Test your voice assistant from indoors
+## Check your voice assistant indoors
 
-Open **Live view → Listen** and wait for **Receiving sound**. Leave **Talk** off. On the same dashboard, choose **Intercom controls → Answering service → Test voice at door**. Confirm to play a short sentence at the outdoor speaker. Echo cancellation may prevent you hearing it back.
+In **Intercom controls → Answering service**, choose **Preview here**. The fixed voice sample plays only on the device you are using. Leave Live view closed. The card shows the duration and peak level. A silent sample is flagged before the browser can send it outside.
 
-The test, **Speak via WebRTC** and **WebRTC chime** can now use the open Talk connection without requesting your microphone or interrupting video. Starting Talk or ending the call stops the announcement.
+**Speaker → Announcement volume** shows the percentage applied to announcements. Your phone microphone, Live view listening volume and the hardware speaker setting are independent.
 
-## Unanswered calls and Direct audio
+## Check the outgoing audio
 
-- With Live view closed, **Test voice at door** uses Home Assistant’s WebRTC sender. Automatic replies use one connection for the conversation and can use linked Direct audio when WebRTC has no return audio.
-- After an unexpected disconnect or audio timeout, Direct audio tries to reconnect once. The original two-minute dashboard listening limit still applies.
+When you choose to send a WebRTC announcement or use **Test voice at door** with Live view open, the card checks browser audio packets and the go2rtc audio sender when available. These measurements cannot confirm the physical speaker was audible.
 
-Restart Home Assistant Core once after updating and refresh the dashboard. The integration adds an aiortc dependency. Your existing pipeline and camera link are retained. Verify the outdoor speaker before relying on automatic replies. [Answering service guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.6.0/docs/answering.md)
+Restart Home Assistant Core once after updating, then refresh the dashboard. No new QR login or changes to your pipeline are needed. [Indoor test guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.6.1/docs/answering.md#test-from-indoors)
