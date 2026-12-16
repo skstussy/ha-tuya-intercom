@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 from urllib.parse import urljoin
 
+import voluptuous as vol
 from aiohttp import ClientError
 from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import frontend, websocket_api
@@ -21,6 +22,7 @@ from .const import CONF_SOURCE, DOMAIN
 from .discovery import configured_aliases, hidden_tuya, match_stream
 
 SIGNAL = f"{DOMAIN}_live"
+SOUND_SIGNAL = f"{DOMAIN}_sound"
 URL = f"/{DOMAIN}/popup.js"
 
 
@@ -38,7 +40,7 @@ async def async_setup_popup(hass):
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, talk_route)
-    frontend.add_extra_js_url(hass, f"{URL}?v=0.3.4")
+    frontend.add_extra_js_url(hass, f"{URL}?v=0.3.5")
 
 
 def paired_camera(registry, source_id):
@@ -65,9 +67,11 @@ def async_show_camera(hass, sensor_id, source_id):
 
 
 @callback
-@websocket_api.websocket_command({"type": "tuya_intercom/subscribe"})
+@websocket_api.websocket_command(
+    {"type": "tuya_intercom/subscribe", vol.Optional("audio"): bool}
+)
 def subscribe(hass, connection, msg):
-    """Scope every press to the current user on the existing HA connection."""
+    """Only updated dashboards opt in to captions, independent of ring events."""
 
     @callback
     def forward(sensor_id, source_id, camera_id):
@@ -82,9 +86,31 @@ def subscribe(hass, connection, msg):
                 )
             )
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
-        hass, SIGNAL, forward
-    )
+    @callback
+    def caption(source, camera_id, detection):
+        allowed = connection.user.permissions.check_entity
+        if not source or not all(
+            allowed(item, POLICY_READ) for item in (source, camera_id)
+        ):
+            return
+        if paired_camera(er.async_get(hass), source) != camera_id:
+            return
+        connection.send_message(
+            websocket_api.event_message(
+                msg["id"], {"camera": camera_id, "detection": detection}
+            )
+        )
+
+    stops = [async_dispatcher_connect(hass, SIGNAL, forward)]
+    if msg.get("audio"):
+        stops.append(async_dispatcher_connect(hass, SOUND_SIGNAL, caption))
+
+    @callback
+    def unsubscribe():
+        for stop in stops:
+            stop()
+
+    connection.subscriptions[msg["id"]] = unsubscribe
     connection.send_result(msg["id"])
 
 

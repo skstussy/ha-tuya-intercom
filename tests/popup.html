@@ -7,12 +7,12 @@ const result = document.querySelector("output");
 const root = document.querySelector("home-assistant");
 const dom = root.attachShadow({ mode: "open" });
 const eventData = { camera: "camera.front", sensor: "binary_sensor.ring" };
-let ring, starts = 0, stops = 0, rawMic = 0, route = { allowed: true, stream: null };
+let ring, subscribed, starts = 0, stops = 0, rawMic = 0, route = { allowed: true, stream: null };
 const hass = root.hass = {
   panelUrl: "door", panels: { door: { component_name: "lovelace" }, settings: { component_name: "config" } },
   states: { "camera.front": { attributes: { friendly_name: "<front>" }, state: "idle" },
     "binary_sensor.ring": { attributes: {} } },
-  connection: { connected: true, async subscribeMessage(callback) { ring = callback; return async () => {}; } },
+  connection: { connected: true, async subscribeMessage(callback, msg) { ring = callback; subscribed = msg; return async () => {}; } },
   async callWS(msg) {
     if (msg.type === "tuya_intercom/door") return {
       storage: { state: "No card detected", recording: false }, images: [], sounds: ["speech"],
@@ -63,6 +63,16 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   ring(eventData);
   await settle();
   const v = view();
+  check(subscribed.audio && v.shadowRoot.querySelector(".stage").contains(v.talk) && v.talk.parentElement.contains(v.listen), "in-video controls");
+  const sound = (at = Date.now(), camera = "camera.front") => ring({camera, detection: {camera, sound:"dog_bark", confidence:.873, time:at/1000}});
+  sound(Date.now()-9000);
+  sound(Date.now(), "camera.other");
+  check(v.caption.hidden, "stale and unrelated captions ignored");
+  const ends = v.deadline;
+  sound();
+  check(v.caption.textContent.includes("Dog bark87%") && !v.caption.hidden && v.deadline === ends, "live caption does not extend the call");
+  ring({camera:"camera.front", detection:null});
+  check(v.caption.hidden, "stop monitoring clears label");
   check(v.dialog.open && v.player.muted && !starts && !rawMic, "muted and private on ring");
   check(v.heading.textContent === "<front>" && !v.heading.children.length, "safe title");
   check(v.deadline > Date.now()+29000 && v.deadline <= Date.now()+30000, "30 second timer");
@@ -70,10 +80,11 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   ring(eventData);
   check(view() === v && v.deadline > Date.now(), "repeat press");
   v.listen.click();
-  check(!v.player.muted && !starts, "listen without microphone");
+  check(!v.player.muted && !starts && v.listen.getAttribute("aria-pressed") === "true" && v.talk.dataset.mic === "off", "listen without microphone");
   v.talk.click();
+  check(v.talk.dataset.mic === "pending" && v.talkLabel.textContent === "Cancel", "pending permission is not an active mic");
   await settle();
-  check(starts === 1, "explicit native talk");
+  check(starts === 1 && v.talk.dataset.mic === "on", "explicit native talk");
   v.deadline = 1;
   v.tick();
   check(!view() && stops === 1, "timeout releases native microphone");
@@ -85,6 +96,10 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   await settle();
   check(card.shadowRoot.getElementById("storage").textContent.includes("No card detected"), "storage report");
   const field = card.$;
+  sound(Date.now()-7975);
+  check(!view() && !field("caption").hidden, "sound updates the card without opening video");
+  await new Promise(resolve => setTimeout(resolve, 45));
+  check(field("caption").hidden, "eight second expiry uses detection time");
   check(field("record_mode").parentElement.hidden, "hide absent features");
   const controls = {motion_switch:"switch.renamed",record_switch:"switch.sd",record_mode:"select.mode",motion_sensitivity:"select.sens"};
   const fixture = {
@@ -165,6 +180,17 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(view().note.textContent.includes("Cannot verify"), "report a changed route");
   view().close.click();
   const video = document.createElement("canvas").captureStream(1).getVideoTracks()[0];
+  let meterClosed = false, meterFrame, meterSamples = 0;
+  const realFrame = window.requestAnimationFrame;
+  const realAudio = window.AudioContext;
+  window.AudioContext = class {
+    state = "running";
+    async resume() {}
+    async close() { meterClosed = true; }
+    createMediaStreamSource() { return {connect(){}}; }
+    createAnalyser() { return {getByteTimeDomainData(data) { meterSamples++; data.fill(152); }}; }
+  };
+  window.requestAnimationFrame = draw => { meterFrame = draw; return 1; };
   let signaled = false;
   window.WebSocket = class {
     constructor(url) {
@@ -191,11 +217,25 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   await settle();
   view().talk.click();
   await settle();
-  const mic = { enabled:false, stop(){ this.enabled = false; } };
+  const mic = video.clone();
+  mic.enabled = false;
+  // A synthetic track and analyser exercise the meter without hardware.
+  const release = mic.stop.bind(mic);
+  mic.stop = () => { mic.enabled = false; release(); };
   permission({getTracks:()=>[mic], getAudioTracks:()=>[mic]});
   await settle();
   check(signaled && mic.enabled && view().remote, "simulated WebRTC session");
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    meterFrame(100);
+    check(!view().meter.hidden && meterSamples === 1 && view().meter.style.getPropertyValue("--level") === "0.5", "outgoing level follows track");
+  }
   view().talk.click();
+  if (meterFrame) {
+    meterFrame(200);
+    check(meterClosed && view().meter.hidden && meterSamples === 1, "meter released with Talk");
+  }
+  window.AudioContext = realAudio;
+  window.requestAnimationFrame = realFrame;
   check(!mic.enabled && !view().remote && view().player.muted, "release speaker and restore muted player");
   view().close.click();
   signaled = false;

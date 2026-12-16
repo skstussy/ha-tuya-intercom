@@ -44,7 +44,12 @@ stub = {
     "homeassistant.helpers.aiohttp_client": module(
         "aiohttp_client", async_get_clientsession=Mock()
     ),
-    "intercom.popup": module("popup", bridge_server=Mock(), discover=AsyncMock()),
+    "intercom.popup": module(
+        "popup", SOUND_SIGNAL="audio", bridge_server=Mock(), discover=AsyncMock()
+    ),
+    "homeassistant.helpers.dispatcher": module(
+        "dispatcher", async_dispatcher_send=Mock()
+    ),
     "intercom": module("intercom", __path__=[str(ROOT)]),
     "homeassistant": module(
         "homeassistant", config_entries=SimpleNamespace(ConfigFlow=FakeFlow)
@@ -251,6 +256,17 @@ class DoorbellFeatureTests(unittest.TestCase):
         sentinel.detect("camera.front", scores)
         self.assertEqual(fire.call_args.args[1]["sound"], "speech")
         self.assertEqual(len(audio_model.SOUNDS), 60)
+
+    def test_caption_prefers_strongest_and_clears_on_stop(self):
+        sentinel = monitor.Sentinel(Mock(silence_until=0))
+        sentinel.sounds = ["knock", "music"]
+        with patch.object(sentinel, "publish") as send:
+            sentinel.detect("camera.front", {"knock": 0.91, "music": 0.5})
+            self.assertEqual(sentinel.door.hass.bus.async_fire.call_count, 2)
+            self.assertEqual(send.call_args.args[1]["sound"], "knock")
+            asyncio.run(sentinel.enable(False))
+            send.assert_called_with("camera.front", None)
+            self.assertIsNone(sentinel.last)
 
     def test_bounded_audio(self):
         self.assertEqual(len(clips.chime()), 8192)

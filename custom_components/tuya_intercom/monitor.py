@@ -8,10 +8,11 @@ from urllib.parse import urljoin
 from aiohttp import ClientTimeout
 from homeassistant.components import camera
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .audio_model import DEFAULT_SOUNDS, HOP, WINDOW, load_model
 from .const import DOMAIN
-from .popup import bridge_server, discover
+from .popup import SOUND_SIGNAL, bridge_server, discover
 
 
 async def feed_audio(content, writer):
@@ -42,6 +43,9 @@ class Sentinel:
             self.task = None
         if not enabled:
             self.status = "Off"
+            if self.last:
+                self.publish(self.last["camera"], None)
+                self.last = None
         elif self.task is None or self.task.done():
             self.status = "Loading model"
             self.task = self.door.hass.async_create_background_task(
@@ -154,18 +158,29 @@ class Sentinel:
                     proc.kill()
             await proc.communicate()
 
+    def publish(self, entity, detection):
+        async_dispatcher_send(
+            self.door.hass, SOUND_SIGNAL, self.door.source, entity, detection
+        )
+
     def detect(self, entity, scores):
         now = time.monotonic()
+        strongest = None
         for name in self.sounds:
             if scores[name] < self.threshold or self.cooldown.get(name, 0) > now:
                 continue
             if name == "speech" and now < self.door.silence_until:
                 continue
             self.cooldown[name] = now + 15
-            self.last = {
+            detection = {
                 "camera": entity,
                 "sound": name,
                 "confidence": round(scores[name], 3),
                 "time": int(time.time()),
             }
-            self.door.hass.bus.async_fire("tuya_intercom_sound", dict(self.last))
+            self.door.hass.bus.async_fire("tuya_intercom_sound", dict(detection))
+            if not strongest or detection["confidence"] > strongest["confidence"]:
+                strongest = detection
+        if strongest:
+            self.last = strongest
+            self.publish(entity, strongest)

@@ -14,6 +14,10 @@ The five-second Ring sensor and the popup have separate timers. A new picture ca
 
 ## Check the door at any time
 
+The lower-right controls stay inside the picture. **Listen** enables incoming audio and turns blue. **Talk** asks for the microphone. Amber means connecting and red means the microphone is on. The meter uses the outgoing track where available and stops with Talk. Reduced motion hides the animation. Neither the microphone indicator nor the meter confirms the visitor heard you.
+
+When Audio Sentinel is running, an eight-second caption appears at the top right for a new detection on this doorbell. The caption works even with the player muted.
+
 Use **Test popup** on the card to open a 30-second muted preview on this screen. It does not trigger the Ring sensor, automations or other dashboards. A real press can leave a **Last ring on this screen** message with the time and player status. It lasts for the current page session. The message describes playback on this screen only.
 
 Edit the dashboard, choose **Add card → Manual**, and substitute the camera entity from the Tuya device.

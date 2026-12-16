@@ -56,7 +56,11 @@ async def check_audio(hass):
     session = Mock()
     session.get.return_value = AsyncMock(**{"__aenter__.return_value": response})
     linked = SimpleNamespace(
-        hass=hass, camera="camera.test", device_id="sample", silence_until=0
+        hass=hass,
+        camera="camera.test",
+        source="event.test",
+        device_id="sample",
+        silence_until=0,
     )
     sentinel = monitor.Sentinel(linked)
     sentinel.sounds = ["knock"]
@@ -254,6 +258,30 @@ async def main():
             viewers[0].send_message.assert_called_once()
             for viewer in viewers[1:]:
                 viewer.send_message.assert_not_called()
+            for viewer in viewers:
+                popup.subscribe(
+                    hass,
+                    viewer,
+                    {"id": 2, "type": "tuya_intercom/subscribe", "audio": True},
+                )
+            sound = {
+                "camera": "camera.front",
+                "sound": "knock",
+                "confidence": 0.8,
+                "time": 123,
+            }
+            linked.sentinel.publish("camera.front", sound)
+            await hass.async_block_till_done()
+            for index, viewer in enumerate(viewers):
+                if index in (0, 2):
+                    packet = viewer.send_message.call_args.args[0]
+                    assert packet["id"] == 2 and packet["event"] == {
+                        "camera": "camera.front",
+                        "detection": sound,
+                    }
+                else:
+                    viewer.send_message.assert_not_called()
+                viewer.subscriptions[2]()
             for viewer in viewers:
                 viewer.subscriptions[1]()
 

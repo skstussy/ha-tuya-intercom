@@ -74,7 +74,7 @@ Audio Sentinel uses the same local YAMNet classifier as [HA Hikvision Bridge](ht
 
 An administrator selects sounds and a minimum score, then chooses **Start monitoring**. The default selection includes 30 of 60 sounds. **Apply** updates a running monitor. **Stop monitoring** releases the stream. Monitoring uses the camera microphone independently of browser listening and continues when dashboards close. It starts off after a restart or integration reload. Only monitor where permitted. Continuous use can affect battery life, bandwidth, CPU and other viewers.
 
-The card shows the last detection. The event `tuya_intercom_sound` includes `camera`, `sound`, `confidence` and a Unix timestamp in `time`. Duplicate labels are limited to one event per 15 seconds. Speech detection is suppressed during intercom talk and announcements to reduce feedback. Verify detections before using them in automations.
+The card and open video show the strongest new detection and its confidence for eight seconds. Captions require read access to the linked event and camera. They cannot open a popup. Stopping monitoring clears the caption and last detection. The event `tuya_intercom_sound` includes `camera`, `sound`, `confidence` and a Unix timestamp in `time`. Each matching label can raise a separate event, limited to one per 15 seconds per label. Speech detection is suppressed during intercom talk and announcements to reduce feedback. Verify detections before using them in automations.
 
 ```yaml
 alias: Front door knock

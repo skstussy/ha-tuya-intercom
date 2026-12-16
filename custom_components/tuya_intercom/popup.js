@@ -15,6 +15,52 @@
   let active, connection, unsubscribe;
   // Per dashboard session only. No images, identifiers or history go to storage.
   const lastRings = new Map();
+  const captions = new Set();
+  const wave = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m4-8v12M10 2v20m4-15v10m4-12v14m4-9v4"/></svg>';
+  const captionStyle = `
+    tuya-sound-caption{display:flex;align-items:center;gap:7px;max-width:calc(100% - 24px);
+      box-sizing:border-box;border:1px solid #ffffff40;border-radius:18px;background:#08141def;
+      color:white;box-shadow:0 2px 12px #0003;font:600 13px/1.3 var(--ha-font-family-body,system-ui);
+      padding:6px 11px;pointer-events:none;overflow:hidden;position:relative}
+    tuya-sound-caption svg{width:20px;height:20px;fill:none;stroke:#69e3bb;stroke-width:2;stroke-linecap:round}
+    tuya-sound-caption b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    tuya-sound-caption em{font-style:normal;color:#baffea;font-variant-numeric:tabular-nums}
+    @media(prefers-reduced-motion:no-preference){
+      tuya-sound-caption{animation:appear .2s ease-out}
+      @keyframes appear{from{opacity:0;transform:translateY(-5px)}}
+    }`;
+  class SoundCaption extends HTMLElement {
+    connectedCallback() {
+      this.setAttribute("role", "status");
+      this.setAttribute("aria-atomic", "true");
+      this.innerHTML = wave + "<b></b><em></em>";
+      this.clear();
+      captions.add(this);
+    }
+    disconnectedCallback() { captions.delete(this); this.clear(); }
+    clear() {
+      clearTimeout(this.expiry);
+      this.hidden = true;
+      this.at = 0;
+    }
+    update(camera, event) {
+      if (this.getRootNode().host?.camera !== camera) return;
+      if (!event) return this.clear();
+      const at = event.time * 1000, age = Date.now() - at;
+      if (event.camera !== camera || !Number.isFinite(age) || age < -1000 || age >= 8000 ||
+          !/^[a-z_]{1,48}$/.test(event.sound) || !Number.isFinite(event.confidence) ||
+          event.confidence < 0 || event.confidence > 1 || at < this.at ||
+          (at === this.at && this.sound === event.sound)) return;
+      this.clear();
+      this.at = at;
+      this.sound = event.sound;
+      this.querySelector("b").textContent = event.sound.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+      this.querySelector("em").textContent = Math.round(event.confidence * 100) + "%";
+      this.hidden = false;
+      this.expiry = setTimeout(() => this.clear(), 8000 - age);
+    }
+  }
+  customElements.define("tuya-sound-caption", SoundCaption);
 
   // The WebRTC Camera integration proxies signaling to its own go2rtc server.
   // Viewers negotiate receive-only tracks. Only the Talk action may request a mic.
@@ -90,7 +136,7 @@
               !tracks.some(t => t.kind === "video")) return fail();
           clearTimeout(timer);
           if (track) track.enabled = true;
-          ready(new MediaStream(tracks));
+          ready(new MediaStream(tracks), track);
         };
         await peer.setLocalDescription(await peer.createOffer());
         send("webrtc/offer", peer.localDescription.sdp);
@@ -103,37 +149,91 @@
   const template = document.createElement("template");
   template.innerHTML = `
     <style>
-      dialog{box-sizing:border-box;width:min(680px,96vw);max-width:96vw;max-height:94dvh;
-        padding:0;border:0;border-radius:22px;background:#121c26;color:#f6f9fc;
+      ${captionStyle}
+      dialog{box-sizing:border-box;width:min(760px,96vw,max(320px,103dvh));max-width:96vw;max-height:94dvh;text-align:left;
+        padding:0;border:1px solid #ffffff21;border-radius:22px;background:#101d29;color:#f6f9fc;
         font:500 15px/1.4 var(--ha-font-family-body,system-ui);box-shadow:0 20px 80px #0008}
-      dialog::backdrop{background:#060c14af}
-      header,footer{display:flex;gap:10px;align-items:center;padding:14px 18px}
+      dialog::backdrop{background:#050c14b8;backdrop-filter:blur(5px)}
+      header{display:flex;gap:11px;align-items:center;padding:13px 16px;background:linear-gradient(105deg,#112435,#112231 60%,#173647)}
+      header img{width:42px;height:42px;object-fit:contain}
       header div{flex:1;min-width:0}
       h2{margin:0;font-size:20px;overflow-wrap:anywhere}
-      small{color:#9ddcfa;font-size:13px}
+      small{color:#b4d9e9;font-size:12px}
+      #status::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffbf51;margin:0 7px 1px 0}
+      #status.live::before{background:#5aedbc;box-shadow:0 0 9px #5aedbc77}
       button{background:#293947;color:inherit;border:0;font:inherit;padding:0 16px;
         min-height:44px;border-radius:24px;cursor:pointer}
       button:focus-visible{outline:3px solid white}
       button:disabled{opacity:.58;cursor:default}
       #close{font-size:24px;padding:0;width:44px}
-      #talk:not(:disabled){background:#95e2ff;color:#042339}
-      #talk[aria-pressed=true]{background:#ffb4ac;color:#440b0b}
-      #view{display:grid;place-items:center;background:#05090c;min-height:125px}
+      .stage{position:relative;isolation:isolate;background:#05090c}
+      #view{position:relative;z-index:0;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:139px;overflow:hidden}
       ha-camera-stream,video{display:block;width:100%;max-height:58dvh;object-fit:contain}
-      footer{flex-wrap:wrap;padding-bottom:10px}
-      #note{margin:0 18px 16px;color:#c0cedb;font-size:13px}
-      #keep{margin-left:auto}
+      tuya-sound-caption{position:absolute;top:12px;right:12px;z-index:2}
+      .dock{display:flex;align-items:center;gap:4px;position:absolute;z-index:2;bottom:12px;right:12px;
+        background:#091623de;backdrop-filter:blur(10px);border:1px solid #ffffff40;border-radius:18px;
+        box-shadow:0 3px 16px #0004;padding:4px}
+      .dock button{position:relative;display:flex;align-items:center;justify-content:center;touch-action:manipulation;
+        gap:7px;padding:0 13px;background:transparent;border-radius:13px;font-size:14px;font-weight:650}
+      .dock svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+      #listen[aria-pressed=true]{background:#8ee7ff;color:#062634}
+      #listen[aria-pressed=true] .cross,#listen[aria-pressed=false] .waves{display:none}
+      #talk{background:#ffffff19}
+      #talk[data-mic=pending]{background:#72460c;color:#fff2d8}
+      #talk[data-mic=on]{background:#b32640;color:#fff}
+      #meter{display:flex;align-items:center;gap:2px;height:24px}
+      #meter i{background:currentColor;border-radius:2px;width:3px;height:100%;transform:scaleY(var(--level,.1));transition:transform 75ms linear}
+      #meter i:is(:first-child,:last-child){height:50%}
+      #meter i:is(:nth-child(2),:nth-child(4)){height:78%}
+      #talk[data-mic=on] #mic{filter:drop-shadow(0 0 3px #ffc6cf88)}
+      footer{display:flex;align-items:center;gap:9px;padding:11px 16px}
+      #note{margin:0;color:#c0cedb;font-size:13px;flex:1;min-width:0}
+      footer button{border:1px solid #ffffff21;white-space:nowrap;min-height:42px;padding:0 12px;font-size:13px}
+      @media(hover:hover){.dock button:enabled:hover{box-shadow:inset 0 0 0 1px #ffffff80}}
+      @media(max-width:480px){
+        header{padding:10px;gap:6px} header img{width:35px;height:35px} h2{font-size:17px}
+        .dock{right:7px;bottom:7px}.dock button{font-size:13px;padding:0 10px;gap:5px}
+        footer{padding:9px 12px;flex-wrap:wrap} #note{min-width:110px}
+        tuya-sound-caption{right:8px;top:8px}
+      }
+      @media(prefers-reduced-motion:no-preference){
+        dialog[open]{animation:openView .22s ease-out}
+        @keyframes openView{from{transform:translateY(12px) scale(.985);opacity:.25}}
+        #talk[data-mic=pending] #mic{animation:breathe .85s infinite alternate}
+        #talk[data-mic=on]{animation:broadcast 1.6s ease-out infinite}
+        .waves path{animation:breathe .85s infinite alternate}
+        .waves path+path{animation-delay:.28s}
+        @keyframes breathe{from{opacity:.35}to{opacity:1}}
+        @keyframes broadcast{0%{box-shadow:0 0 0 0 #ff698a99}85%,100%{box-shadow:0 0 0 7px #ff698a00}}
+      }
+      @media(prefers-reduced-motion:reduce){#meter{display:none}}
       [hidden]{display:none!important}
     </style>
     <dialog aria-labelledby="title">
-      <header><div><small id="status"></small><h2 id="title"></h2></div>
+      <header><img src="/tuya_intercom/icon.png" alt=""><div><h2 id="title"></h2><small id="status"></small></div>
         <button id="close" aria-label="Close live view" autofocus>×</button></header>
-      <div id="view"></div>
+      <div class="stage">
+        <div id="view"></div>
+        <tuya-sound-caption id="caption"></tuya-sound-caption>
+        <div class="dock" role="group" aria-label="Doorbell audio">
+          <button id="listen" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/>
+              <path class="cross" d="m16 10 5 5m0-5-5 5"/>
+              <g class="waves"><path d="M16 8q4 4 0 8"/><path d="M19 5q7 7 0 14"/></g></svg>
+            <span id="listenLabel">Listen</span>
+          </button>
+          <button id="talk" data-mic="off" disabled>
+            <svg id="mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/>
+              <path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6"/></svg>
+            <span id="talkLabel">Talk</span>
+            <span id="meter" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          </button>
+        </div>
+      </div>
       <footer>
-        <button id="listen">Listen</button><button id="talk" disabled>Talk</button>
+        <p id="note" role="status">Checking two-way audio…</p>
         <button id="retry" hidden>Retry video</button><button id="keep">Keep open</button>
       </footer>
-      <p id="note" role="status">Checking two-way audio…</p>
     </dialog>`;
 
   class LiveView extends HTMLElement {
@@ -159,6 +259,11 @@
       this.schedule(automatic);
       this.dialog.showModal();
       this.load();
+      const owner = connection;
+      command(camera, "status").then(data => {
+        if (this.isConnected && owner === connection && data?.monitoring && data.last)
+          this.caption.update(camera, data.last);
+      }).catch(() => {});
       routeFor(camera).then(route => {
         this.route = Object.freeze({ ...route });
         this.controls();
@@ -175,8 +280,9 @@
     tick() {
       const seconds = Math.ceil((this.deadline - Date.now()) / 1000);
       if (this.deadline && seconds <= 0) return this.dismiss();
-      this.status.textContent = (this.deadline ? (this.test ? "Test" : "Doorbell") + " • " + seconds + "s" : "Live view") +
-        (this.playback ? " · " + this.playback : "");
+      const prefix = this.deadline ? (this.test ? "Test" : "Doorbell") + " • " + seconds + "s · " : "";
+      this.status.textContent = prefix + (this.playback || "Connecting…");
+      this.status.classList.toggle("live", /^(Live|WebRTC|Video only)/.test(this.playback || ""));
       const report = this.ringReport;
       if (report && this.playback) report.result = this.playback;
     }
@@ -192,7 +298,8 @@
       this.retry.hidden = true;
       this.listen.disabled = true;
       this.muted = true;
-      this.listen.textContent = "Listen";
+      this.listenLabel.textContent = "Listen";
+      this.listen.setAttribute("aria-pressed", "false");
       this.capable = false;
       this.streamType = undefined;
       this.controls();
@@ -227,7 +334,8 @@
           if (state === "off" || state === "denied") {
             this.stop();
             if (state === "denied") this.note.textContent = "Microphone permission denied.";
-          } else this.note.textContent = state === "on" ? "Microphone on" : "Connecting microphone…";
+          } else if (state === "on") this.micOn(player.microphoneTrack);
+          else this.note.textContent = "Connecting microphone…";
         });
         player.addEventListener("camera-stream-status-changed", e => {
           if (this.player !== player || this.remote) return;
@@ -316,12 +424,46 @@
       if (!target) return;
       target.muted = this.muted = muted;
       if (target.videoElement) target.videoElement.muted = muted;
-      this.listen.textContent = muted ? "Listen" : "Mute";
+      this.listenLabel.textContent = muted ? "Listen" : "Mute";
+      this.listen.setAttribute("aria-pressed", String(!muted));
+    }
+
+    micOn(track) {
+      const session = this.call;
+      if (!session || session.signal.aborted || session.live) return;
+      session.live = true;
+      this.note.textContent = "Microphone on · Speaking to the door";
+      this.controls();
+      // Analyse the existing outbound track only. Never route it to the speakers.
+      if (!track || !session.context || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      try {
+        const source = session.context.createMediaStreamSource(new MediaStream([track]));
+        const analyser = session.context.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        const samples = new Uint8Array(analyser.fftSize);
+        let previous = 0, level = 0;
+        const draw = now => {
+          if (session.signal.aborted || this.call !== session) return;
+          if (now - previous >= 50 && session.context.state === "running") {
+            previous = now;
+            analyser.getByteTimeDomainData(samples);
+            let peak = 0;
+            for (const sample of samples) peak = Math.max(peak, Math.abs(sample - 128));
+            level = Math.max(level * .68, Math.min(1, peak / 48));
+            this.meter.hidden = false;
+            this.meter.style.setProperty("--level", String(Math.max(.12, level)));
+          }
+          session.frame = requestAnimationFrame(draw);
+        };
+        session.frame = requestAnimationFrame(draw);
+      } catch { /* Browsers without analyser support still show the active mic. */ }
     }
     controls() {
       const active = !!this.call;
-      this.talk.setAttribute("aria-pressed", String(active));
-      this.talk.textContent = active ? "Stop talking" : "Talk";
+      this.talk.dataset.mic = this.call?.live ? "on" : active ? "pending" : "off";
+      this.talk.setAttribute("aria-pressed", String(!!this.call?.live));
+      this.talkLabel.textContent = this.call?.live ? "Stop talking" : active ? "Cancel" : "Talk";
       this.talk.disabled = false;
       if (active) return;
       let reason;
@@ -340,7 +482,7 @@
         offline: "The WebRTC Camera server is unavailable."
       })[this.route.reason] || "Two-way audio is unavailable for this camera.";
       this.talk.disabled = !!reason;
-      this.note.textContent = reason || "Microphone off • Select Talk to speak.";
+      this.note.textContent = reason || "Microphone off · Tap Talk to speak";
     }
 
     get nativeTalk() {
@@ -351,6 +493,18 @@
       if (this.talk.disabled || document.hidden || !this.isConnected || this.call) return;
       const session = this.call = new AbortController();
       session.native = this.nativeTalk;
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches && window.AudioContext) {
+        try {
+          session.context = new AudioContext();
+          session.context.resume().catch(() => {});
+        } catch { /* Meter is optional. */ }
+      }
+      session.signal.addEventListener("abort", () => {
+        cancelAnimationFrame(session.frame);
+        session.context?.close().catch(() => {});
+        this.meter.hidden = true;
+        this.meter.style.removeProperty("--level");
+      }, {once:true});
       this.controls();
       this.note.textContent = "Connecting microphone…";
       const fail = error => {
@@ -378,7 +532,7 @@
         if (session.signal.aborted) return;
         if (!latest.allowed || !latest.stream || latest.stream !== this.route.stream)
           return fail({name: "RouteChanged"});
-        await bridge(current(), latest.stream, session.signal, stream => {
+        await bridge(current(), latest.stream, session.signal, (stream, track) => {
           if (session.signal.aborted) return;
           if (document.hidden || !this.isConnected) return this.stop();
           this.remote = document.createElement("video");
@@ -390,9 +544,9 @@
           clearTimeout(this.watchdog);
           this.retry.hidden = true;
           this.listen.disabled = !stream.getAudioTracks().length;
-          this.playback = "WebRTC";
+          this.playback = "Live · WebRTC";
           this.view.append(this.remote);
-          this.note.textContent = "Microphone on";
+          this.micOn(track);
         }, fail, true);
       } catch (error) { fail(error?.code === "busy" ? {name: "SpeakerBusy"} : error); }
     }
@@ -426,6 +580,7 @@
 
     disconnectedCallback() {
       clearTimeout(this.watchdog);
+      clearTimeout(this.fallbackTimer);
       this.cancelPreview();
       this.stop();
       this.view.replaceChildren();
@@ -463,16 +618,19 @@
     active?.tick();
     if (connection === hass?.connection) return;
     lastRings.clear();
+    for (const badge of captions) badge.clear();
     unsubscribe?.().catch(() => {});
     unsubscribe = undefined;
     connection = hass?.connection;
     if (!connection) return;
     const owner = connection;
-    owner.subscribeMessage(({ camera, sensor }) => {
+    owner.subscribeMessage(({ camera, sensor, detection }) => {
       const latest = current();
-      if (latest?.connection === owner && dashboard(latest) && latest.states?.[sensor])
-        show(camera, true);
-    }, { type: "tuya_intercom/subscribe" }).then(remove => {
+      if (latest?.connection !== owner || !dashboard(latest) || !latest.states?.[camera]) return;
+      if (detection !== undefined) {
+        for (const badge of captions) badge.update(camera, detection);
+      } else if (latest.states?.[sensor]) show(camera, true);
+    }, { type: "tuya_intercom/subscribe", audio: true }).then(remove => {
       if (owner === connection) unsubscribe = remove;
       else remove();
     }).catch(() => {
@@ -516,6 +674,8 @@
       this.version = (this.version || 0) + 1;
       this.shadowRoot.innerHTML = `
         <style>
+          ${captionStyle}
+          tuya-sound-caption{width:fit-content;margin:12px auto 0}
           ha-card{display:block;overflow:hidden;color:var(--primary-text-color);font-size:14px;
             --line:var(--divider-color,#808c9633);--soft:var(--secondary-text-color,#71818f)}
           .hero{background:radial-gradient(ellipse at top right,#154962,transparent 78%),#0a1d30;
@@ -587,6 +747,7 @@
               <button id="live"><ha-icon icon="mdi:video-outline"></ha-icon>Live view</button>
               <button id="test" title="Open a muted 30-second test on this screen only"><ha-icon icon="mdi:bell-outline"></ha-icon>Test popup</button>
             </div>
+            <tuya-sound-caption id="caption"></tuya-sound-caption>
           </div>
           <small id="ringResult" role="status"></small>
           <details id="record">
@@ -832,6 +993,8 @@
         this.data = data;
         if (action !== "status") el("error").textContent = "";
         const { storage, images, last } = data;
+        if (!data.monitoring) el("caption").clear();
+        else if (last) el("caption").update(this.camera, last);
         el("storage").textContent = "SD · " + storage.state +
           (storage.recording == null ? "" : storage.recording ? " · Recording enabled" : " · Recording off");
         el("count").textContent = images.length + " saved";
@@ -885,6 +1048,7 @@
         if (this.version !== version || !this.isConnected) return;
         if (action === "status") {
           el("storage").textContent = "Linked doorbell unavailable";
+          el("caption").clear();
           el("photo").removeAttribute("src");
           this.stamp = null;
           this.data = null;
