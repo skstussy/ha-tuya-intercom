@@ -28,6 +28,12 @@ Check the event that changed in **Activity**, then inspect the automation trace.
 
 Refresh every dashboard after the update. Check that the linked picture event and a single enabled Tuya camera belong to the same device. The viewing account needs access to the Ring sensor, event and camera. Open the camera directly to test playback. Suspended browsers can miss live events. See [live view and talk](live-view.md) for audio and discovery checks.
 
+## Live view works but Ring and SD status are unavailable
+
+The [go2rtc video connection](live-view.md#tuya-smart-and-go2rtc) can work independently of the built-in Tuya integration. Check **Settings → Devices & services → Tuya**. If the entry failed to load and logs show `1108 uri path invalid`, wait a few minutes and use **Reload** on the affected Tuya entry. A single failed request can interrupt setup for all devices on that account. See [Home Assistant issue 198583](https://github.com/home-assistant/core/issues/198583).
+
+After the hub recovers, confirm SD status and test a new physical press. The linked picture event and the Tuya Smart stream do not require an IoT Core developer subscription. Project subscription errors in API Explorer apply to the separate developer API.
+
 ## Cloud login works but there are no entities
 
 Check the project’s linked account and data center. Try a specific Device ID if automatic discovery misses the device. Check project authorization and remaining API quota if updates stop. Reload the entry once and check for a redacted error code.

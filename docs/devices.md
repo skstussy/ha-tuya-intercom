@@ -19,14 +19,15 @@ One device reported category `sp` in Home Assistant Core 2026.12.2. The table su
 
 | Signal or capability | What we observed |
 | --- | --- |
-| Camera | A camera entity existed and was idle. Live playback still needs a test. |
+| Camera | The built-in stream returned HTTP 404. On 0.3.1 the Intercom card played live video in Chrome using the matched Tuya Smart stream in go2rtc. |
+| SD card | Inserting the card changed `sd_status` from 5 to 1. The card reported capacity and free space while recording remained off. |
 | `doorbell_pic` | A **Doorbell picture** event had fired. The trigger type was `triggered`. |
 | `alarm_message` | **Doorbell message** existed with an unknown state. |
 | `doorbell_active` | A string field was present. Its value did not establish a reliable press signal. |
 | `movement_detect_pic` | A separate motion picture field was present. |
 | Commands | Motion sensitivity, motion alarm, motion recording, video recording, recording mode and storage formatting. No answer or hangup command appeared. |
 
-In a separate test on 0.2.0, a physical press turned the Ring sensor on for five seconds. A walk-by left it off. Talk works in the Tuya Smart app on this unit. [Dashboard playback and two-way talk](live-view.md) still need a hardware test in Home Assistant.
+In a separate test on 0.2.0, a physical press turned the Ring sensor on for five seconds. A walk-by left it off. Talk works in the Tuya Smart app on this unit. The [Intercom player](live-view.md) received an audio track during muted playback. Confirm audibility in each direction with someone at the door.
 
 ## Report another model
 
