@@ -17,6 +17,7 @@ from custom_components.tuya_intercom import (
     config_flow,
     diagnostics,
     door,
+    incoming,
     media_player,
     monitor,
     popup,
@@ -93,6 +94,57 @@ async def check_audio(hass):
                 model, "camera.test", url=native.return_value
             )
         session.get.assert_called_once()
+
+
+async def check_incoming(hass):
+    """Exercise the alternate live decoders offline, with real encoded sine waves."""
+    import numpy as np
+
+    for protocol, container in (("flv", "flv"), ("hls", "mpegts")):
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=480:sample_rate=16000:duration=2",
+            "-c:a",
+            "aac",
+            "-f",
+            container,
+            "pipe:1",
+            stdout=asyncio.subprocess.PIPE,
+        )
+        encoded, _ = await proc.communicate()
+        assert proc.returncode == 0 and encoded
+
+        def get(url, encoded=encoded, **kwargs):
+            assert not kwargs["allow_redirects"]
+
+            async def chunks(size):
+                if url.endswith("m3u8"):
+                    yield b"#EXTM3U\n#EXTINF:2\nsegment.ts\n"
+                else:
+                    for start in range(0, len(encoded), size):
+                        yield encoded[start : start + size]
+
+            response = SimpleNamespace(
+                status=200, content=SimpleNamespace(iter_chunked=chunks)
+            )
+            return AsyncMock(**{"__aenter__.return_value": response})
+
+        with patch.object(
+            incoming, "async_get_clientsession", return_value=SimpleNamespace(get=get)
+        ):
+            url = "https://example.invalid/" + (
+                "live.m3u8" if protocol == "hls" else "live.flv"
+            )
+            async with asyncio.timeout(8):
+                async with incoming.decode(hass, protocol, url) as reader:
+                    pcm = await reader.readexactly(16000)
+                    assert np.max(np.frombuffer(pcm, dtype="<i2")) > 1000
 
 
 async def check_attendant(hass):
@@ -208,6 +260,7 @@ async def main():
         hass = HomeAssistant(tmp)
         hass.state = CoreState.running
         await check_audio(hass)
+        await check_incoming(hass)
         await check_attendant(hass)
         source = "event.front_door_doorbell_picture"
         hass.states.async_set(source, "unknown")
@@ -249,6 +302,12 @@ async def main():
                 async_on_unload=Mock(),
             )
             linked = door.Door(hass, entry)
+            hass.data[door.DOMAIN] = {entry.entry_id: linked}
+            with patch.object(linked, "resolve") as resolve:
+                for denied in (viewers[1], viewers[3]):
+                    door.listen(hass, denied, {"camera": "camera.front", "id": 10})
+                    denied.send_error.assert_called_once()
+                resolve.assert_not_called()
             linked.on_update(["doorbell_pic"])
             assert not linked.last_stamp
             linked.on_update(["movement_detect_pic"])

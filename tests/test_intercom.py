@@ -82,6 +82,7 @@ with patch.dict(sys.modules, stub):
         device_manager,
         diagnostics,
         discovery,
+        incoming,
         linked,
         monitor,
         replies,
@@ -92,6 +93,60 @@ with patch.dict(sys.modules, stub):
 
 def response(result=None, **kwargs):
     return Mock(**{"json.return_value": {"success": True, "result": result, **kwargs}})
+
+
+class IncomingTests(unittest.IsolatedAsyncioTestCase):
+    def test_playlist(self):
+        base = "https://media.example:554/live/index.m3u8"
+        self.assertEqual(
+            incoming.playlist(base, b"#EXTM3U\n#EXTINF:2\na.ts"),
+            ["https://media.example:554/live/a.ts"],
+        )
+        for bad in (
+            "//another.example:554/song.ts",
+            "file:///x",
+            "http://media.example:554/x",
+            "#EXT-X-KEY:URI=key",
+            "https://media.example:443/x",
+        ):
+            with self.assertRaises(ValueError):
+                incoming.playlist(base, ("#EXTM3U\n" + bad).encode())
+
+    async def test_fallback_and_revocation(self):
+        hass = Mock()
+        hass.async_add_executor_job = AsyncMock(
+            side_effect=[ValueError("secret"), "rtsp://secret", "https://secret"]
+        )
+        events = []
+        reader = AsyncMock()
+        reader.readexactly.return_value = b"\x00\x40" * 4800
+        with patch.object(incoming, "decode") as decode:
+            decode.return_value.__aenter__.return_value = reader
+            await incoming.relay(
+                hass,
+                Mock(),
+                "device",
+                lambda: not any("pcm" in e for e in events),
+                events.append,
+            )
+            decode.return_value.__aexit__.assert_awaited_once()
+        self.assertEqual(events[-1]["source"], "rtsp")
+        self.assertIn("pcm", events[-1])
+        self.assertNotIn("secret", str(events))
+        self.assertEqual(hass.async_add_executor_job.await_count, 2)
+
+    async def test_stray_packet_is_not_live_audio(self):
+        hass = Mock()
+        hass.async_add_executor_job = AsyncMock(return_value="https://secret")
+        events = []
+        reader = AsyncMock()
+        reader.readexactly.side_effect = asyncio.IncompleteReadError(bytes(320), 9600)
+        with patch.object(incoming, "decode") as decode:
+            decode.return_value.__aenter__.return_value = reader
+            await incoming.relay(hass, Mock(), "device", lambda: True, events.append)
+        self.assertEqual(events[-1]["state"], "failed")
+        self.assertFalse(any("pcm" in event for event in events))
+        self.assertNotIn("secret", str(events))
 
 
 class DiscoveryTests(unittest.TestCase):

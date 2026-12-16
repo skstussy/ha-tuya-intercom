@@ -50,7 +50,7 @@ async def feed_audio(content, writer):
 
 
 @asynccontextmanager
-async def pcm_reader(content=None, url=None):
+async def pcm_reader(content=None, url=None, *, container="mov"):
     """Decode one live source as 16 kHz mono PCM in memory."""
     bridge = content is not None
     source = (
@@ -62,7 +62,7 @@ async def pcm_reader(content=None, url=None):
             "-probesize",
             "32768",
             "-f",
-            "mov",
+            container,
             "-i",
             "pipe:0",
         )
@@ -91,9 +91,14 @@ async def pcm_reader(content=None, url=None):
     )
     try:
         async with asyncio.TaskGroup() as group:
-            if bridge:
-                group.create_task(feed_audio(content, proc.stdin))
-            yield proc.stdout
+            feeder = (
+                group.create_task(feed_audio(content, proc.stdin)) if bridge else None
+            )
+            try:
+                yield proc.stdout
+            finally:
+                if feeder:
+                    feeder.cancel()
     finally:
         if proc.returncode is None:
             with suppress(ProcessLookupError):

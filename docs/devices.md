@@ -31,6 +31,8 @@ In a separate test on 0.2.0, a physical press turned the Ring sensor on for five
 
 On 0.4.0, phone Talk reached the door speaker. During passive listening, go2rtc 1.10.0 advertised incoming PCMU at 8 kHz. Both HD and SD tests showed video packets and no incoming microphone packets. The owner confirmed that an answered call in Tuya Smart carried sound both ways. Check passive listening separately from a two-way call.
 
+On 0.4.2, a physical press with the camera idle produced the normal dialing sound and a dashboard alert. The visitor heard phone Talk. The bridge received only one microphone packet during the call and returned to zero viewers after hang-up. Incoming sound through the alternate stream remains unverified.
+
 ## Report another model
 
 Use the device’s **Download diagnostics** action locally. For a public issue, type only the model, firmware if known, Home Assistant version, integration version and relevant field names from `status` and `function`. Include the results of the three physical tests above.

@@ -47,6 +47,14 @@ With go2rtc the player closes its preview before opening one connection for Talk
 
 Tuya Intercom prefers Home Assistant’s native microphone control when the camera advertises two-way audio and the active player uses WebRTC. In Core 2026.12.2 this capability also depends on the two-way audio preview in Labs. Check the original camera’s controls. A video stream alone does not establish a speaker connection.
 
+### When the doorbell sends video without sound
+
+Open **Live view → Listen**. After several seconds without incoming packets or sound, choose **Try Tuya audio**. This requests a separate stream through the existing Home Assistant Tuya account. It may briefly compete with video on cameras with a session limit. It never requests the phone microphone, answers a ring or saves audio.
+
+The card tries HTTPS FLV, fresh RTSP and HTTPS HLS in order. HLS may lag several seconds. It supports unencrypted MPEG-TS segments on the playlist origin. **Unavailable** means Tuya did not provide a usable link. **No audio** means the stream failed to deliver enough decodable audio. **Receiving sound** means the dashboard measured a signal. Verify it by listening to a visitor.
+
+The test needs camera read and control access and read access to the paired event. One dashboard can run it at a time. **Mute**, **Stop Tuya audio** and **End call** release it, as does leaving the view. It expires after two minutes. The test does not change Sentinel, Jarvis or the saved go2rtc source.
+
 ### Tuya Smart and go2rtc
 
 If talk works only in Tuya Smart, try this experimental route. The standard Tuya integration does not automatically create a named two-way stream. This setup uses the [WebRTC Camera integration](https://github.com/AlexxIT/WebRTC#two-way-audio) and its configured [go2rtc Tuya source](https://github.com/AlexxIT/go2rtc/blob/master/internal/tuya/README.md). A separate go2rtc instance on another server will only work if WebRTC Camera uses that server.

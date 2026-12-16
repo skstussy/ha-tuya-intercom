@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.4.2](docs/release.md)** adds **End call**, a visible connection state and automatic cleanup when you leave the dashboard. Tap **Incoming call** to see and hear the visitor in place. Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md). [Set up live view and talk](docs/live-view.md).
+**[Tuya Intercom 0.4.3](docs/release.md)** adds **Try Tuya audio** for silent doorbells. It tests a separate incoming audio stream through the linked Tuya account. Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md). [Set up live view and talk](docs/live-view.md).
 
 ## Connect your existing doorbell
 

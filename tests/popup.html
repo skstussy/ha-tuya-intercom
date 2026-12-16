@@ -320,8 +320,38 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   await view().checkAudio();
   check(view().incomingAudio.textContent.includes("No audio packets"), "stalled receiver warning");
   check(rawMic === requests && !view().call, "playback fallback never opens the microphone");
+  check(!view().tuyaAudio.hidden, "manual audio recovery offered");
+  const regular = hass.connection.subscribeMessage;
+  let onAudio, sentToSpeaker, stopped = 0, unsubscribed = 0;
+  hass.connection.subscribeMessage = async (callback, message) => {
+    check(message.type === "tuya_intercom/listen" && message.camera === "camera.front", "audio restricted to linked camera");
+    onAudio = callback;
+    return async () => { unsubscribed++; };
+  };
+  await view().outputContext?.close();
+  view().outputContext = {
+    state:"running", currentTime:10, async resume(){}, async close(){},
+    createBuffer(c,n,hz) {
+      const samples = new Float32Array(n);
+      return {getChannelData:()=>samples,duration:n/hz};
+    },
+    createBufferSource() {
+      return {connect(){},disconnect(){},stop(){stopped++;},start(){sentToSpeaker=this.buffer.getChannelData(0)[0];}};
+    }
+  };
+  await view().tryAudio();
+  onAudio({source:"flv",state:"unavailable"});
+  onAudio({source:"rtsp",pcm:"AEA="});
+  check(view().player.muted && sentToSpeaker === 0.5 && rawMic === requests && !view().call, "signed PCM playback, no Talk or double audio");
+  view().listen.click();
+  check(stopped === 1 && unsubscribed === 1 && !view().alternate, "mute cancels audio immediately");
+  onAudio({source:"rtsp",pcm:"AAA="});
+  check(sentToSpeaker === 0.5, "stale audio discarded");
+  await view().tryAudio();
   const preview = view().preview;
   view().close.click();
+  check(unsubscribed === 2, "End call releases alternate source");
+  hass.connection.subscribeMessage = regular;
   check(preview.signal.aborted, "preview peer closes on dismissal");
   let synthetic = video.clone();
   let sent = false;

@@ -48,11 +48,15 @@ Tap a pulsing alert to open inline video with incoming sound. New controls test 
 
 Live view closes when hidden, on navigation, or after two minutes of inactivity. End call releases this player. Talk uses a single WebRTC connection on the dashboard and reports outgoing audio activity when supported.
 
+## 0.4.3
+
+**Try Tuya audio** can request a separate audio feed through Home Assistant’s Tuya account when the WebRTC microphone stalls. Device support varies.
+
 ### Test coverage
 
 | Check | Evidence |
 | --- | --- |
-| Event selection, timing, cloud responses, stream matching, linked controls, SD status, audio counters, sound events and visitor questions | 30 offline tests. |
+| Event selection, timing, cloud responses, stream matching, linked controls, SD status, audio counters, sound events and visitor questions | Offline tests in `tests/test_intercom.py`. |
 | Home Assistant event handling | On Core 2026.12.2 a simulated event produced a pulse, a timed reset and clean recovery after a disconnect. |
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |

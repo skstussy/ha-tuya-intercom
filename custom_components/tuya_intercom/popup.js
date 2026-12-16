@@ -246,6 +246,7 @@
       </div>
       <footer>
         <p id="note" role="status">Checking two-way audio…</p>
+        <button id="tuyaAudio" hidden>Try Tuya audio</button>
         <button id="retry" hidden>Retry video</button>
       </footer>
       <div id="incomingAudio" role="status" style="padding:0 16px 10px;font-size:13px;color:#99e7f6" hidden></div>
@@ -270,6 +271,7 @@
         this.sound(!this.muted);
       };
       this.talk.onclick = () => this.call ? this.stop() : this.start();
+      this.tuyaAudio.onclick = () => this.tryAudio();
       this.retry.onclick = () => this.load();
       this.muted = true;
     }
@@ -352,7 +354,7 @@
         const state = hass.states[this.camera];
         if (!state || state.state === "unavailable") throw Error();
         const player = this.player = document.createElement("ha-camera-stream");
-        Object.assign(player, { hass, stateObj: state, muted: this.muted, controls: false,
+        Object.assign(player, { hass, stateObj: state, muted: this.muted || !!this.alternate, controls: false,
           fitMode: "contain", aspectRatio: 16 / 9 });
         player.addEventListener("camera-capabilities-changed", e => {
           if (this.player !== player) return;
@@ -383,7 +385,7 @@
           this.retry.hidden = s.type !== "mjpeg";
           this.playback = s.type === "mjpeg" ? "Preview" : s.hasAudio ? "Live" : "Video only";
           this.videoFailed = s.type === "mjpeg";
-          this.listen.disabled = !s.hasAudio;
+          this.listen.disabled = !this.alternate && !s.hasAudio;
           if (s.hasAudio && !this.muted && !this.outputNode) this.sound(false);
           if (!s.hasAudio && !this.muted) {
             this.audioMessage("No incoming audio track on this stream.");
@@ -443,13 +445,13 @@
           if (!this.videoFailed && this.playback !== "Connecting…" && this.playback !== "Video only") return this.cancelPreview();
           clearTimeout(this.watchdog);
           this.player = document.createElement("video");
-          Object.assign(this.player, { autoplay: true, muted: this.muted, playsInline: true, srcObject: stream });
+          Object.assign(this.player, { autoplay: true, muted: this.muted || !!this.alternate, playsInline: true, srcObject: stream });
           this.player.onerror = failed;
           this.player.onplaying = () => {
             if (session.signal.aborted) return;
             clearTimeout(this.watchdog);
             this.playback = "Live · WebRTC";
-            this.listen.disabled = !stream.getAudioTracks().length;
+            this.listen.disabled = !this.alternate && !stream.getAudioTracks().length;
             this.tick();
           };
           this.watchdog = setTimeout(failed, 8000);
@@ -478,14 +480,107 @@
     }
 
     audioMessage(text) {
+      if (this.alternate) return;
+      this.tuyaAudio.hidden = !this.route?.allowed || !/No incoming audio|No audio packets|No sound detected/.test(text);
       this.incomingAudio.hidden = !text;
       if (this.incomingAudio.textContent !== text) this.incomingAudio.textContent = text;
+    }
+
+    stopAudio() {
+      const alt = this.alternate;
+      this.alternate = null;
+      if (!alt) return;
+      clearTimeout(alt.timer);
+      alt.unsubscribe?.().catch(() => {});
+      for (const node of alt.nodes) {
+        node.disconnect();
+        node.stop();
+      }
+      this.tuyaAudio.textContent = "Try Tuya audio";
+    }
+
+    async tryAudio() {
+      if (this.alternate) {
+        this.stopAudio();
+        this.sound(true);
+        return;
+      }
+      if (!this.isConnected || document.hidden || !this.route?.allowed) return;
+      this.prepareOutput();
+      const ctx = this.outputContext;
+      if (!ctx) return this.audioMessage("Audio playback unavailable on this device.");
+      const alt = this.alternate = { nodes:new Set(), errors:[], next:0 };
+      const active = () => this.alternate === alt && this.isConnected && !document.hidden;
+      const label = text => {
+        this.incomingAudio.hidden = false;
+        if (this.incomingAudio.textContent !== text) this.incomingAudio.textContent = text;
+      };
+      const finish = text => {
+        if (!active()) return;
+        this.stopAudio();
+        this.sound(true);
+        label(text);
+        this.tuyaAudio.hidden = false;
+      };
+      const watchdog = ms => {
+        clearTimeout(alt.timer);
+        alt.timer = setTimeout(() => finish("Tuya audio timed out."), ms);
+      };
+      this.tuyaAudio.textContent = "Stop Tuya audio";
+      label("Checking Tuya audio…");
+      watchdog(25000);
+      try {
+        await ctx.resume();
+        if (!active()) return;
+        if (ctx.state !== "running") return finish("Sound blocked. Tap Try Tuya audio again.");
+        this.explicitMute = false;
+        this.listen.disabled = false;
+        this.sound(false);
+        const unsubscribe = await current().connection.subscribeMessage(data => {
+          if (!active()) return;
+          const source = data.source?.toUpperCase();
+          if (data.state === "ended") return finish("Tuya audio ended.");
+          if (data.state === "failed") return finish(alt.errors.join(" · ") || "Tuya audio unavailable.");
+          if (!data.pcm) {
+            if (data.state !== "connecting") alt.errors.push(source + (data.state === "no_audio" ? " no audio" : " unavailable"));
+            label([...alt.errors, ...(data.state === "connecting" ? ["Trying " + source + "…"] : [])].join(" · "));
+            watchdog(25000);
+            return;
+          }
+          if (ctx.state !== "running") return finish("Audio interrupted. Tap Try Tuya audio again.");
+          watchdog(10000);
+          const bytes = Uint8Array.from(atob(data.pcm), c => c.charCodeAt(0));
+          const pcm = new DataView(bytes.buffer);
+          const buffer = ctx.createBuffer(1, bytes.length / 2, 16000);
+          const samples = buffer.getChannelData(0);
+          let peak = 0;
+          for (let i = 0; i < samples.length; i++) {
+            samples[i] = pcm.getInt16(i * 2, true) / 32768;
+            peak = Math.max(peak, Math.abs(samples[i]));
+          }
+          if (peak > .002) alt.soundAt = Date.now();
+          label("Tuya " + source + (Date.now() - alt.soundAt < 3000 ? " · Receiving sound" : " · No sound detected"));
+          if (alt.next > ctx.currentTime + 0.8) return;
+          const node = ctx.createBufferSource();
+          node.buffer = buffer;
+          node.connect(ctx.destination);
+          alt.nodes.add(node);
+          node.onended = () => { node.disconnect(); alt.nodes.delete(node); };
+          alt.next = Math.max(alt.next, ctx.currentTime + 0.12);
+          node.start(alt.next);
+          alt.next += buffer.duration;
+        }, {type:"tuya_intercom/listen", camera:this.camera}, {resubscribe:false});
+        if (!active()) await unsubscribe();
+        else alt.unsubscribe = unsubscribe;
+      } catch (error) {
+        finish(error?.code === "busy" ? "Tuya audio busy. Retry in a few seconds." : "Tuya audio unavailable.");
+      }
     }
 
     useAudio(peer, stream) {
       this.disconnectOutput();
       this.audioPeer = peer;
-      this.listen.disabled = !stream.getAudioTracks().length;
+      this.listen.disabled = !this.alternate && !stream.getAudioTracks().length;
       if (this.listen.disabled) {
         this.audioMessage("No incoming audio track from the doorbell.");
         return;
@@ -514,7 +609,7 @@
         if (energy > this.energy) this.lastSound = now;
         this.packets = packets;
         this.energy = energy;
-        if (now - this.lastPacket > 4500) this.audioMessage("No audio packets from the doorbell. Retry video.");
+        if (now - this.lastPacket > 4500) this.audioMessage("No audio packets from the doorbell.");
         else if (measured && now - this.lastSound > 6000) this.audioMessage("Audio connected · No sound detected at the door.");
         else if (measured && energy > 0) this.audioMessage("Receiving sound from the door");
         else if (packets) this.audioMessage("Receiving audio packets");
@@ -523,20 +618,22 @@
     }
 
     sound(muted) {
+      if (muted) this.stopAudio();
       const target = this.remote || this.player;
       if (!target) return;
       this.disconnectOutput();
       if (!muted && !this.outputContext) this.prepareOutput();
-      target.muted = this.muted = muted;
+      this.muted = muted;
+      target.muted = muted || !!this.alternate;
       const media = target.videoElement || target;
-      media.muted = muted;
+      media.muted = target.muted;
       this.listenLabel.textContent = muted ? "Listen" : "Mute";
       this.listen.setAttribute("aria-pressed", String(!muted));
       this.packets = this.energy = 0;
       this.lastPacket = this.lastSound = Date.now();
       this.audioMessage("");
       const token = this.soundAttempt = Symbol();
-      if (muted || !media.play || !media.paused) return;
+      if (muted || this.alternate || !media.play || !media.paused) return;
       media.play()?.catch(error => {
         if (!this.isConnected || token !== this.soundAttempt ||
             (this.remote || this.player) !== target || error.name === "AbortError") return;
@@ -729,7 +826,7 @@
           if (session.signal.aborted) return;
           if (document.hidden || !this.isConnected) return this.stop();
           this.remote = document.createElement("video");
-          Object.assign(this.remote, { autoplay: true, muted: this.muted, playsInline: true, srcObject: stream });
+          Object.assign(this.remote, { autoplay: true, muted: this.muted || !!this.alternate, playsInline: true, srcObject: stream });
           session.peer = peer;
           clearTimeout(this.watchdog);
           this.retry.hidden = true;
@@ -769,6 +866,7 @@
     }
 
     disconnectedCallback() {
+      this.stopAudio();
       this.stop();
       this.releasePlayer();
       this.outputContext?.close().catch(() => {});

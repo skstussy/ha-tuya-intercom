@@ -19,6 +19,7 @@ from homeassistant.helpers.storage import Store
 from .answer import Attendant
 from .audio_model import SOUNDS
 from .const import CONF_SOURCE, DOMAIN
+from .incoming import relay
 from .monitor import Sentinel
 from .popup import bridge_server, discover, linked_device_id, paired_camera
 from .storage import card_status, control_entities, motion_update
@@ -66,6 +67,8 @@ class Door:
         self.last_stamp = 0
         self.next_capture = 0
         self.capture_task = None
+        self.audio_task = None
+        self.next_audio = 0
         self.listener = None
         self.device_id = None
         self.speaker = None
@@ -120,6 +123,9 @@ class Door:
         )
 
     async def close(self, event=None):
+        if self.audio_task:
+            self.audio_task.cancel()
+            await asyncio.gather(self.audio_task, return_exceptions=True)
         await self.attendant.close()
         if self.listener:
             self.listener()
@@ -225,6 +231,78 @@ class Door:
             "selected": monitor.sounds,
             "threshold": monitor.threshold,
         }
+
+
+@callback
+@websocket_api.websocket_command({"type": "tuya_intercom/listen", "camera": str})
+def listen(hass, connection, msg):
+    """One explicit audio test per door. Check the link and both read grants throughout."""
+    entity = msg["camera"]
+    key = msg["id"]
+    doors = hass.data.get(DOMAIN, {})
+    door = next(
+        (d for d in doors.values() if isinstance(d, Door) and d.camera == entity), None
+    )
+    if not door or not (source := door.source):
+        connection.send_error(key, "unavailable", "Linked camera unavailable")
+        return
+    check = connection.user.permissions.check_entity
+
+    def permitted():
+        return (
+            check(entity, POLICY_READ)
+            and check(source, POLICY_READ)
+            and check(entity, POLICY_CONTROL)
+        )
+
+    if not permitted() or not door.resolve() or not (device_id := door.device_id):
+        connection.send_error(key, "unavailable", "Linked camera unavailable")
+        return
+    entry = er.async_get(hass).async_get(source)
+    tuya = hass.config_entries.async_get_entry(entry.config_entry_id)
+    manager = tuya.runtime_data.manager
+    if (
+        door.audio_task and not door.audio_task.done()
+    ) or monotonic() < door.next_audio:
+        connection.send_error(key, "busy", "Audio check in progress")
+        return
+
+    def allowed():
+        return (
+            key in connection.subscriptions
+            and permitted()
+            and doors.get(door.entry.entry_id) is door
+            and door.camera == entity
+            and door.source == source
+            and door.device_id == device_id
+            and getattr(tuya.runtime_data, "manager", None) is manager
+            and linked_device_id(hass, entity) == device_id
+        )
+
+    def send(data):
+        connection.send_message(websocket_api.event_message(key, data))
+
+    async def run():
+        try:
+            async with asyncio.timeout(120):
+                await relay(hass, manager, device_id, allowed, send)
+        except TimeoutError:
+            if allowed():
+                send({"state": "ended"})
+        finally:
+            if door.audio_task is asyncio.current_task():
+                door.audio_task = None
+
+    door.next_audio = monotonic() + 8
+    connection.send_result(key)
+
+    # Install the subscription first, including on HA versions that start tasks eagerly.
+    def cancel():
+        task.cancel()
+
+    connection.subscriptions[key] = cancel
+    task = hass.async_create_background_task(run(), "Tuya Intercom incoming audio")
+    door.audio_task = task
 
 
 @websocket_api.websocket_command(

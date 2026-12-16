@@ -9,7 +9,7 @@ from .answer import mailbox_store
 from .api import TuyaAPI, TuyaAPIError
 from .const import CONF_SOURCE, DOMAIN, PLATFORMS
 from .coordinator import TuyaCoordinator
-from .door import Door, door_command, gallery_store
+from .door import Door, door_command, gallery_store, listen
 from .media_player import ClipView
 from .popup import async_setup_popup
 
@@ -20,6 +20,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Install the dashboard module and subscription once per HA process."""
     await async_setup_popup(hass)
     websocket_api.async_register_command(hass, door_command)
+    websocket_api.async_register_command(hass, listen)
     hass.http.register_view(ClipView)
     return True
 
