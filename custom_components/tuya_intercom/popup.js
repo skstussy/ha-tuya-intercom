@@ -1516,7 +1516,10 @@
     if (active?.camera === camera && active.parentNode === slot) return;
     broadcast?.abort();
     active?.dismiss();
-    for (const card of cards) if (card.camera === camera) card.clearBridge();
+    for (const card of cards) {
+      card.dropAudio();
+      if (card.camera === camera) card.clearBridge();
+    }
     active = document.createElement("tuya-intercom-view");
     active.hostSlot = slot;
     active.ringReport = report;
@@ -1656,6 +1659,8 @@
       if (!config.entity?.startsWith("camera.")) throw Error("Choose a camera entity.");
       this.clearBridge();
       this.dropVideo();
+      this.dropAudio();
+      this.dismissedMail = this.mailLink = this.mailNoticeTime = null;
       this.cast?.abort();
       this.camera = config.entity;
       this.pendingAction = this.pendingSetting = null;
@@ -1674,6 +1679,14 @@
             color:white;padding:18px 18px 16px}
           #inline:not(:empty) + .hero{display:none}
           #inline:empty{display:none}
+          #inline:not(:empty) ~ #mailNotice{display:none}
+          #mailNotice{display:flex;gap:10px;align-items:center;padding:12px 14px;
+            background:#116b8115;border-bottom:1px solid var(--line)}
+          #mailNotice ha-icon{color:var(--primary-color);--mdc-icon-size:24px}
+          #mailNotice div{flex:1;min-width:0;font-size:14px}
+          #mailNotice small{display:block;color:var(--soft);margin-top:3px}
+          #mailPlay{background:#12687c;color:white;border-radius:22px;padding:0 16px}
+          #mailDismiss{background:transparent;font-size:20px;padding:0 8px}
           .identity,.actions,.row,.bar,.pair{display:flex;align-items:center;gap:10px}
           .identity img{width:54px;height:54px;object-fit:contain}
           .identity div{flex:1;min-width:0}
@@ -1775,6 +1788,12 @@
               <button id="test" title="Show a test call on this screen only"><ha-icon icon="mdi:bell-outline"></ha-icon>Test call</button>
             </div>
             <tuya-sound-caption id="caption"></tuya-sound-caption>
+          </div>
+          <div id="mailNotice" hidden>
+            <ha-icon icon="mdi:voicemail"></ha-icon>
+            <div role="status"><b id="mailTitle"></b><small id="mailWhen"></small></div>
+            <button id="mailPlay" aria-label="Play saved voicemail">Play</button>
+            <button id="mailDismiss" aria-label="Dismiss voicemail notice">×</button>
           </div>
           <small id="ringResult" role="status"></small>
           <small id="bridgeNote" role="status"></small>
@@ -1895,8 +1914,13 @@
           <details id="phoneAlerts" hidden>
             <summary><ha-icon icon="mdi:cellphone-message"></ha-icon>Phone alerts<span id="phoneState"></span></summary>
             <section>
-              <p>Send a Home Assistant notification on a ring. Tap it to open this dashboard. Talk requests that HA clear its alert. Tuya Smart alerts stay separate.</p>
+              <p>Get alerts for rings and saved voicemail. Tap a voicemail alert to open this dashboard, then select Play. Only administrators can play messages. Tuya Smart alerts stay separate.</p>
               <label class="row">Companion app<select id="phoneTarget"></select></label>
+              <label class="row">Notify me about<select id="phoneMode">
+                <option value="voicemail">Voicemail only</option>
+                <option value="rings">Rings only</option>
+                <option value="both">Rings and voicemail</option>
+              </select></label>
               <button id="phoneSave">Save phone alerts</button>
               <p id="phoneInfo" role="status"></p>
             </section>
@@ -1964,9 +1988,10 @@
       el("test").onclick = () => announce(this.camera, null, el("inline"));
       el("phoneSave").onclick = () => {
         const target = el("phoneTarget").value;
-        if (target && !confirm("Send doorbell alerts to " + target.slice(11) +
-            "? The phone can show a ring on its lock screen. No images or audio are included.")) return;
-        this.fetch("phone",{target,path:target ? location.pathname : ""});
+        const mode = el("phoneMode");
+        if (target && !confirm("Send alerts to " + target.slice(11) + " (" + mode.selectedOptions[0].text +
+            ")? Notifications may appear on the lock screen. No images or audio are included.")) return;
+        this.fetch("phone",{target,path:target ? location.pathname : "",phone_mode:mode.value});
       };
       el("watchHA").onclick = () => this.fetch("call_check",{enabled:!this.data?.call_check?.active});
       el("watchApp").onclick = () => this.fetch("call_check",{enabled:true,native:true});
@@ -2007,6 +2032,18 @@
         if (confirmSend("Send this voice message or test to the doorbell at " + el("voiceLevel").value + "%?")) this.speak();
       };
       el("mailList").onchange = () => this.dropAudio();
+      el("mailDismiss").onclick = () => {
+        this.dismissedMail = this.mailNoticeTime;
+        el("mailNotice").hidden = true;
+      };
+      el("mailPlay").onclick = () => {
+        if (active || document.hidden || el("mailNotice").hidden || !this.mailNoticeTime) return;
+        el("mailList").value = String(this.mailNoticeTime);
+        if (!el("mailList").value) return;
+        el("controls").open = el("answering").open = true;
+        el("mailbox").scrollIntoView({block:"center"});
+        this.loadMessage(true);
+      };
       el("answering").ontoggle = () => {
         if (!el("answering").open) {
           this.dropAudio();
@@ -2368,20 +2405,51 @@
         audio.hidden = true;
       }
     }
-    async loadMessage() {
+    async loadMessage(play = false) {
       this.dropAudio();
       const token = this.mailToken = Symbol(), el = this.$;
       const timestamp = Number(el("mailList").value);
       el("answerError").textContent = "";
       try {
         const item = await command(this.camera, "mail", {timestamp});
-        if (token !== this.mailToken || !this.isConnected || !el("answering").open) return;
+        if (token !== this.mailToken || !this.isConnected || !el("answering").open ||
+            !el("controls").open || document.hidden || active) return;
         if (!item?.wav || item.time !== timestamp) throw Error();
         el("mailAudio").src = "data:audio/wav;base64," + item.wav;
         el("mailAudio").hidden = false;
+        if (play) {
+          try { await el("mailAudio").play(); }
+          catch {
+            if (this.mailToken === token) el("answerError").textContent = "Tap Play on the audio player to listen.";
+          }
+        }
       } catch {
         if (this.mailToken === token) el("answerError").textContent = "Message unavailable.";
       }
+    }
+    showVoicemail(messages, ref = new URLSearchParams(location.search).get("intercom_mail")) {
+      const el = this.$, notice = el("mailNotice");
+      const linked = ref && /^[a-f0-9]{24}$/.test(ref) ? ref : null;
+      const changed = linked !== this.mailLink;
+      if (changed) {
+        this.mailLink = linked;
+        this.dismissedMail = null;
+        this.linkOpenedAt = messages[0]?.time || 0;
+      }
+      // Never silently substitute a different recording for a deleted one.
+      const targeted = linked && (messages[0]?.time || 0) <= this.linkOpenedAt;
+      const message = targeted ? messages.find(m => m.ref === linked) : messages[0];
+      this.mailNoticeTime = message?.time || 0;
+      notice.hidden = (!message && !targeted) || this.dismissedMail === this.mailNoticeTime;
+      if (notice.hidden) return;
+      const title = message ? "Voicemail saved" : "Voicemail unavailable";
+      const when = message ? new Date(message.time*1000).toLocaleString(undefined,
+        {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) + " · " + message.seconds + " s" :
+        "This message is no longer in this mailbox.";
+      if (el("mailTitle").textContent !== title) el("mailTitle").textContent = title;
+      if (el("mailWhen").textContent !== when) el("mailWhen").textContent = when;
+      el("mailPlay").hidden = !message;
+      if (changed && targeted && message && !active) notice.scrollIntoView({block:"center"});
     }
     speakerControls() {
       const el = this.$;
@@ -2396,6 +2464,9 @@
       const el = this.$, service = data?.admin && data.answer;
       el("answering").hidden = !service;
       if (!service) {
+        el("mailNotice").hidden = true;
+        el("mailTitle").textContent = el("mailWhen").textContent = "";
+        this.mailNoticeTime = this.mailLink = null;
         this.cast?.abort();
         this.dropAudio();
         el("delivery").value = "";
@@ -2406,6 +2477,7 @@
         return;
       }
       const {pipeline, choices, messages, delivery, status} = service;
+      this.showVoicemail(messages);
       el("pickupDelay").textContent = Number.isInteger(service.pickup_seconds)
         ? "Home Assistant starts connecting after " + service.pickup_seconds + " seconds without pickup."
         : "Home Assistant answers unanswered rings.";
@@ -2744,8 +2816,9 @@
         const phone = data.admin && data.phone;
         el("phoneAlerts").hidden = !phone;
         const selector = el("phoneTarget");
-        const optionsKey = JSON.stringify([phone?.choices,phone?.target]);
+        const optionsKey = JSON.stringify([phone?.choices,phone?.target,phone?.mode]);
         if (selector.dataset.key !== optionsKey || action === "phone") {
+          el("phoneMode").value = phone?.target ? phone.mode || "rings" : "voicemail";
           selector.dataset.key = optionsKey;
           selector.replaceChildren(new Option("Off",""));
           if (phone) {
@@ -2755,7 +2828,8 @@
             selector.value = phone.target;
           }
         }
-        el("phoneState").textContent = phone?.target ? "On" : "Off";
+        el("phoneState").textContent = phone?.target ?
+          ({voicemail:"Voicemail",both:"Rings & voicemail",rings:"Rings"})[phone.mode || "rings"] : "Off";
         el("phoneInfo").textContent = phone ? phone.status + (phone.path ? " · " + phone.path :
           phone.choices.length ? "" : " · No Companion app registered") : "";
         const check = data.admin && data.call_check;

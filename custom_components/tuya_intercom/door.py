@@ -499,6 +499,7 @@ def listen(hass, connection, msg):
         vol.Optional("subscription"): vol.All(int, vol.Range(min=1)),
         vol.Optional("native"): bool,
         vol.Optional("target"): vol.All(str, vol.Length(max=200)),
+        vol.Optional("phone_mode"): vol.In(("rings", "voicemail", "both")),
         vol.Optional("path"): vol.All(str, vol.Length(max=180)),
         vol.Optional("ring"): vol.All(str, vol.Length(min=24, max=24)),
         vol.Optional("timestamp"): int,
@@ -609,7 +610,9 @@ async def door_command(hass, connection, msg):
             connection.send_error(msg["id"], "unauthorized", "Camera control required")
             return
         try:
-            await door.phone.configure(msg["target"], msg.get("path", ""))
+            await door.phone.configure(
+                msg["target"], msg.get("path", ""), msg.get("phone_mode", "rings")
+            )
         except ValueError:
             connection.send_error(
                 msg["id"], "unavailable", "Phone or dashboard unavailable"

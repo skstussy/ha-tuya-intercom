@@ -300,6 +300,36 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
         self.phone.ring("another")
         self.assertFalse(self.phone.tasks)
 
+    async def test_voicemail_link_only_for_configured_phone(self):
+        ref = "ab" * 12
+        self.phone.voicemail(ref)
+        self.assertFalse(self.phone.tasks)
+        await self.phone.configure("mobile_app_iphone", "/dashboard-intercom/0")
+        self.phone.voicemail(ref)
+        self.assertFalse(self.phone.tasks)
+        await self.phone.configure(
+            "mobile_app_iphone", "/dashboard-intercom/0", "voicemail"
+        )
+        self.store.async_load.return_value = self.store.async_save.call_args.args[0]
+        self.phone = phone.PhoneAlerts(self.hass, self.store)
+        await self.phone.setup()
+        self.phone.ring("incoming")
+        self.assertFalse(self.phone.tasks)
+        self.phone.voicemail(ref)
+        await asyncio.gather(*self.phone.tasks)
+        self.notify.assert_awaited_once()
+        domain, target, payload = self.notify.call_args.args
+        self.assertEqual((domain, target), ("notify", "mobile_app_iphone"))
+        url = "/dashboard-intercom/0?intercom_mail=" + ref
+        self.assertEqual(
+            payload["data"], {"url": url, "clickAction": url, "tag": "voicemail-" + ref}
+        )
+        self.assertIn("saved", payload["message"])
+        self.assertNotIn("audio/", str(payload))
+        await self.phone.configure("", "")
+        self.phone.voicemail(ref)
+        self.assertFalse(self.phone.tasks)
+
     async def test_stale_ring_does_not_clear_new_notification(self):
         await self.phone.configure("mobile_app_iphone", "/lovelace")
         self.phone.ring("r1")

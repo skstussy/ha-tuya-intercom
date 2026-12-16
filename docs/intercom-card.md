@@ -15,7 +15,11 @@ Tap **Incoming call** to open the video here with sound on. On-demand **Live vie
 
 This option starts off. On the dashboard you want the phone to open, an administrator with camera control can expand **Phone alerts**, select a registered Home Assistant Companion phone and save. Choose **Off** and save to stop future alerts. No changes are made to Tuya Smart, which can still ring independently.
 
-The linked ring event sends a standard [tagged Companion notification](https://companion.home-assistant.io/docs/notifications/notifications-basic/#clearing). It includes a relative link to this dashboard and generic ring text that can appear on the lock screen. It contains no camera image, audio or pickup token. Treat the event as a possible press if your model sends doorbell pictures for other reasons.
+Under **Notify me about**, choose **Voicemail only**, **Rings only** or **Rings and voicemail**. Existing ring alerts stay set to **Rings only** until changed. Choose **Voicemail only** to keep Tuya Smart as the sole ring alert.
+
+After Home Assistant saves voicemail, the optional alert links to that message on the configured dashboard. Tap the notification, then **Play** on the card. Only authorized administrators can load the recording. The notification contains a random message reference and the dashboard path. It carries no recording, transcript or access credentials. Older recordings remain accessible from the mailbox. A link to a deleted or expired message cannot play a substitute.
+
+With ring alerts enabled, the linked ring event sends a standard [tagged Companion notification](https://companion.home-assistant.io/docs/notifications/notifications-basic/#clearing). It includes a relative link to this dashboard and generic ring text that can appear on the lock screen. It contains no camera image, audio or pickup token. Treat the event as a possible press if your model sends doorbell pictures for other reasons.
 
 Opening the dashboard during the first 30 seconds can restore the incoming banner. Tap it to see the visitor. **Talk** with a live microphone on a matching HA call within one minute requests removal of that notification. Companion delivery and clearing depend on the phone and its notification permissions. A local **Test call** sends nothing. Unanswered calls can leave a missed notification.
 

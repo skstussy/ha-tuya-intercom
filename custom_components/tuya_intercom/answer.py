@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import struct
+from secrets import token_hex
 from time import monotonic, time
 
 from homeassistant.components import assist_pipeline, stt, tts
@@ -141,7 +142,8 @@ class Attendant:
             "delivery": self.delivery,
             "status": self.status,
             "messages": [
-                {"time": m["time"], "seconds": m["seconds"]} for m in self.messages
+                {"time": m["time"], "seconds": m["seconds"], "ref": m.get("ref")}
+                for m in self.messages
             ],
         }
 
@@ -464,6 +466,7 @@ class Attendant:
                 self.status = "Saving message"
                 wav = await self.hass.async_add_executor_job(encode_message, message)
                 item = {
+                    "ref": token_hex(12),
                     "time": int(time()),
                     "seconds": round(len(message) / 32000, 1),
                     "wav": wav,
@@ -475,6 +478,7 @@ class Attendant:
                         self.delivery,
                         [item, *self.messages[: LIMIT - 1]],
                     )
+                self.door.phone.voicemail(item["ref"])
                 self.hass.bus.async_fire(
                     "tuya_intercom_voicemail",
                     {"camera": self.camera, "time": item["time"]},

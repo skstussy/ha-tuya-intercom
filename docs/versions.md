@@ -114,7 +114,7 @@ Keep open extends the current incoming audio session with the video. The card wa
 
 ## 0.6.5
 
-Reduce the wait for an unanswered ring from 20 to 18 seconds. The dashboard and confirmation prompt show the delay used by Home Assistant.
+Reduce the wait for an unanswered ring from 20 to 18 seconds. The dashboard and confirmation prompt show the delay used by Home Assistant. Play a saved voicemail from the card and optionally receive a link on your phone.
 
 ### Test coverage
 

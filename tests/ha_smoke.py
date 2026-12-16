@@ -309,6 +309,7 @@ async def check_attendant(hass):
         source="event.front",
         talk_until=0,
         speaker=speaker,
+        phone=Mock(),
     )
     service = answer.Attendant(linked)
     service.store = AsyncMock()
@@ -435,6 +436,9 @@ async def check_attendant(hass):
             "UklG"
         )
         assert "wav" not in service.summary()["messages"][0]
+        linked.phone.voicemail.assert_called_once_with(
+            service.summary()["messages"][0]["ref"]
+        )
         await service.delete(service.messages[0]["time"])
         assert not service.messages
         speech.return_value.async_process_audio_stream.return_value = (
@@ -450,6 +454,7 @@ async def check_attendant(hass):
             else:
                 raise AssertionError("Failed recording notice ignored")
             capture.assert_awaited_once_with()
+        linked.phone.voicemail.assert_called_once()
         assert not service.messages
     await service.close()
 

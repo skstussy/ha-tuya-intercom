@@ -47,7 +47,9 @@ The speech model transcribes the question. Fixed English rules select an approve
 
 ## Messages and privacy
 
-Open **Answering service → Private voicemail**, select a timestamp, choose **Load message** and press play. **Delete** removes the selected HA copy. Only administrators with access to the linked event and camera can load messages. The integration retains the latest ten WAV messages in private HA storage and drops the oldest when full. Removing the linked entry removes its mailbox. Protect HA storage and backups.
+When Home Assistant saves a recording, the administrator card shows **Voicemail saved** with the time and duration. Tap **Play** to open that message and start playback. If the browser blocks playback, tap the audio player's play control. The × dismisses the notice on this card and leaves the message in the mailbox. Enable [phone alerts](intercom-card.md#phone-alerts) for a link to each new voicemail.
+
+For earlier messages, open **Answering service → Private voicemail**, select a timestamp, choose **Load message** and press play. **Delete** removes the selected HA copy. Only administrators with access to the linked event and camera can load messages. The integration retains the latest ten WAV messages in private HA storage and drops the oldest when full. Removing the linked entry removes its mailbox. Protect HA storage and backups.
 
 No visitor transcript is saved by this integration. The doorbell stream can still travel through Tuya. Speech providers, device recording and backups have independent retention settings. Only enable recording where permitted. The HA event `tuya_intercom_voicemail` includes the camera entity and Unix timestamp. It carries no recording or transcript.
 

@@ -21,6 +21,7 @@ class PhoneAlerts:
         self.hass = hass
         self.store = store
         self.target = ""
+        self.mode = "rings"
         self.path = ""
         self.status = "Off"
         self.lock = asyncio.Lock()
@@ -39,6 +40,8 @@ class PhoneAlerts:
         saved = await self.store.async_load() or {}
         if dashboard_path(saved.get("path")) and isinstance(saved.get("target"), str):
             self.target = saved["target"]
+            if saved.get("mode") in ("rings", "voicemail", "both"):
+                self.mode = saved["mode"]
             self.path = saved["path"]
             self.status = "Ready"
 
@@ -51,25 +54,29 @@ class PhoneAlerts:
         )
         return {
             "target": self.target,
+            "mode": self.mode,
             "path": self.path,
             "choices": choices,
             "status": status,
         }
 
-    async def configure(self, target, path):
+    async def configure(self, target, path, mode="rings"):
+        if mode not in ("rings", "voicemail", "both"):
+            raise ValueError
         if target and (target not in self.choices() or not dashboard_path(path)):
             raise ValueError
         async with self.lock:
             await self.store.async_save(
-                {"target": target, "path": path if target else ""}
+                {"target": target, "path": path if target else "", "mode": mode}
             )
             self.target = target
+            self.mode = mode
             self.path = path if target else ""
             self.active = None
             self.status = "Ready" if target else "Off"
 
     def ring(self, ring):
-        if not self.target:
+        if not self.target or self.mode == "voicemail":
             return
         # An unrelated random tag keeps the HA pickup token off the push network.
         self.active = (ring, self.target, "intercom-" + token_hex(12))
@@ -80,20 +87,40 @@ class PhoneAlerts:
             item, self.active = self.active, None
             self.schedule(item, True)
 
-    def schedule(self, item, clear):
+    def voicemail(self, reference):
+        """Link to one saved message. The reference grants no access to audio."""
+        if (
+            self.target
+            and self.mode != "rings"
+            and re.fullmatch(r"[0-9a-f]{24}", reference)
+        ):
+            self.schedule(
+                (None, self.target, "voicemail-" + reference), False, reference
+            )
+
+    def schedule(self, item, clear, reference=None):
         task = self.hass.async_create_background_task(
-            self.notify(item, clear), "Tuya Intercom phone notification"
+            self.notify(item, clear, reference), "Tuya Intercom phone notification"
         )
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def notify(self, item, clear):
+    async def notify(self, item, clear, reference=None):
         async with self.lock:
             _, target, tag = item
-            if target != self.target or (not clear and item != self.active):
+            if (
+                (reference and self.mode == "rings")
+                or target != self.target
+                or (not reference and not clear and item != self.active)
+            ):
                 return
             payload = {"message": "clear_notification", "data": {"tag": tag}}
-            if not clear:
+            if reference:
+                url = f"{self.path}?intercom_mail={reference}"
+                payload["title"] = "Doorbell voicemail"
+                payload["message"] = "Message saved. Tap to open the player."
+                payload["data"].update(url=url, clickAction=url)
+            elif not clear:
                 payload["title"] = "Doorbell"
                 payload["message"] = "Someone rang. Tap to open the intercom."
                 payload["data"].update(url=self.path, clickAction=self.path)
