@@ -1,0 +1,48 @@
+name: Test Tuya Intercom
+on:
+  push:
+    branches: [main, "codex/**"]
+    tags: ["0.*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: |
+          python -m pip install requests voluptuous
+          python -m unittest discover -s tests -v
+      - name: Test the ring sensor on Home Assistant Core 2026.12.2
+        run: |
+          docker run --rm --network none --entrypoint python \
+            -v "$GITHUB_WORKSPACE:/project:ro" -w /project \
+            ghcr.io/home-assistant/home-assistant:2026.12.2 -B -m tests.ha_smoke
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/0.') && github.repository == 'skstussy/ha-tuya-intercom'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish the tested version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_NAME" = "$(jq -r .version custom_components/tuya_intercom/manifest.json)"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Tuya Intercom $GITHUB_REF_NAME" --notes-file docs/release.md

@@ -1,0 +1,1 @@
+"""Tuya Intercom regression tests."""

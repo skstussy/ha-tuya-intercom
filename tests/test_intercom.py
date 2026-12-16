@@ -1,0 +1,307 @@
+"""Offline regression tests. Simulate HA's event bus and Tuya's HTTP responses."""
+
+import asyncio
+import json
+import sys
+import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import requests
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "tuya_intercom"
+
+
+def module(name, **values):
+    obj = ModuleType(name)
+    vars(obj).update(values)
+    return obj
+
+
+class FakeSensor:
+    async def async_added_to_hass(self):
+        self.cleanup = []
+        self.async_on_remove = self.cleanup.append
+        self.async_write_ha_state = Mock()
+
+
+class FakeFlow:
+    def __init_subclass__(cls, domain):
+        cls.domain = domain
+
+    def __init__(self):
+        self.hass = Mock()
+        self.async_set_unique_id = AsyncMock()
+        self._abort_if_unique_id_configured = Mock()
+        self.async_show_form = lambda **data: data
+        self.async_create_entry = lambda **data: data
+
+
+stub = {
+    "intercom": module("intercom", __path__=[str(ROOT)]),
+    "homeassistant": module(
+        "homeassistant", config_entries=SimpleNamespace(ConfigFlow=FakeFlow)
+    ),
+    "homeassistant.helpers.selector": module(
+        "selector",
+        TextSelector=Mock(),
+        TextSelectorConfig=Mock(),
+        TextSelectorType=Mock(),
+    ),
+    "homeassistant.const": module(
+        "const", STATE_UNAVAILABLE="unavailable", STATE_UNKNOWN="unknown"
+    ),
+    "homeassistant.core": module("core", callback=lambda f: f),
+    "homeassistant.components": module("components"),
+    "homeassistant.components.binary_sensor": module(
+        "binary_sensor", BinarySensorEntity=FakeSensor
+    ),
+    "homeassistant.helpers": module("helpers", entity_registry=Mock()),
+    "homeassistant.helpers.event": module(
+        "event", async_call_later=Mock(), async_track_state_change_event=Mock()
+    ),
+}
+with patch.dict(sys.modules, stub):
+    from intercom import (
+        api,
+        config_flow,
+        device_manager,
+        diagnostics,
+        linked,
+        stream_manager,
+    )
+
+
+def response(result=None, **kwargs):
+    return Mock(**{"json.return_value": {"success": True, "result": result, **kwargs}})
+
+
+class CloudTests(unittest.TestCase):
+    def setUp(self):
+        self.client = api.TuyaAPI("id", "secret", "https://openapi.tuyaeu.com")
+        self.request = self.enterContext(patch.object(requests, "request"))
+        self.token = response({"access_token": "first", "expire_time": 7200})
+
+    def test_refresh_does_not_send_stale_token(self):
+        self.request.side_effect = [
+            self.token,
+            response(success=False, code=1010),
+            response({"access_token": "new"}),
+            response([]),
+        ]
+        self.client.get_device_status("bell")
+        self.assertEqual(
+            [
+                c.kwargs["headers"].get("access_token")
+                for c in self.request.call_args_list
+            ],
+            [None, "first", None, "new"],
+        )
+
+    def test_token_lifetime(self):
+        self.request.side_effect = [self.token, response({"access_token": "second"})]
+        with patch.object(api.time, "monotonic", return_value=0):
+            self.assertEqual(self.client.get_token(), "first")
+        with patch.object(api.time, "monotonic", return_value=7190):
+            self.assertEqual(self.client.get_token(), "second")
+
+    def test_pagination_and_camera_filter(self):
+        self.request.side_effect = [
+            self.token,
+            response(
+                {"devices": [{"id": "light"}], "has_more": True, "last_row_key": "a/b"}
+            ),
+            response({"devices": [{"id": "bell", "category": "sp"}]}),
+        ]
+        self.assertEqual(
+            device_manager.cameras(self.client), [{"id": "bell", "category": "sp"}]
+        )
+        self.assertTrue(
+            self.request.call_args.args[1].endswith("?last_row_key=a%2Fb&size=20")
+        )
+
+    def test_failure_no_replay_or_sensitive_log(self):
+        self.request.side_effect = [self.token, requests.Timeout("private")]
+        with self.assertRaises(api.TuyaAPIError) as error:
+            self.client.send_commands("bell", [])
+        self.assertNotIn("private", str(error.exception))
+        self.assertEqual(self.request.call_count, 2)
+
+    def test_only_advertised_boolean_functions(self):
+        self.request.side_effect = [
+            self.token,
+            response({"functions": [{"code": "answer", "type": "Boolean"}]}),
+        ]
+        funcs = self.client.get_device_functions("bell")
+        self.assertEqual(device_manager.command_code(funcs, ("answer",)), "answer")
+        self.assertIsNone(device_manager.command_code(funcs, ("hangup",)))
+        self.assertIsNone(
+            device_manager.command_code(
+                [{"code": "answer", "type": "Enum"}], ("answer",)
+            )
+        )
+
+    def test_stream_type_and_url(self):
+        self.request.side_effect = [self.token, response({"url": "rtsp://host/live"})]
+        self.assertEqual(
+            stream_manager.stream_url(self.client.allocate_stream("bell", "user")),
+            "rtsp://host/live",
+        )
+        self.assertIn("/users/user/devices/bell/", self.request.call_args.args[1])
+        self.assertEqual(
+            json.loads(self.request.call_args.kwargs["data"]), {"type": "rtsp"}
+        )
+        with self.assertRaises(api.TuyaAPIError):
+            stream_manager.stream_url({"url": "file:///private"})
+
+    def test_diagnostics(self):
+        data = {
+            "id": {
+                "uid": "private",
+                "online": True,
+                "category": "sp",
+                "status": {"doorbell_pic": "private"},
+                "functions": [
+                    {"code": "motion_switch", "type": "Boolean", "value": "private"}
+                ],
+            }
+        }
+        hass = SimpleNamespace(
+            data={"tuya_intercom": {"test": SimpleNamespace(data=data)}}
+        )
+        result = asyncio.run(
+            diagnostics.async_get_config_entry_diagnostics(
+                hass, SimpleNamespace(entry_id="test", data={})
+            )
+        )
+        self.assertNotIn("private", json.dumps(result))
+        self.assertEqual(result["devices"][0]["status_codes"], ["doorbell_pic"])
+
+    def test_no_motion_or_history_as_press(self):
+        self.assertIsNone(
+            device_manager.ring_state(
+                {"pir": True, "motion_detected": True, "alarm": True}, {}
+            )
+        )
+        status = {"doorbell_pic": "example"}
+        self.assertFalse(device_manager.ring_state(status, None))
+        self.assertFalse(device_manager.ring_state(status, {}))
+        self.assertFalse(device_manager.ring_state(status, status))
+        self.assertTrue(device_manager.ring_state(status, {"doorbell_pic": "old"}))
+
+
+def event_state(value):
+    return SimpleNamespace(state=value, attributes={"event_type": "triggered"})
+
+
+class LinkedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_existing_tuya_events_only_offer_picture(self):
+        flow = config_flow.TuyaIntercomConfigFlow()
+        entities = {}
+        for name, code in (("message", "alarm_message"), ("picture", "doorbell_pic")):
+            key = f"event.door_bell_doorbell_{name}"
+            entities[key] = SimpleNamespace(
+                entity_id=key,
+                unique_id=f"tuya.test{code}",
+                platform="tuya",
+                disabled=False,
+                translation_key=f"doorbell_{name}",
+            )
+        config_flow.er.async_get.return_value.entities = entities
+        form = await flow.async_step_user()
+        self.assertEqual(form["step_id"], "user")
+        defaults = form["data_schema"]({})
+        self.assertEqual(
+            defaults, {"source": "event.door_bell_doorbell_picture", "pulse_seconds": 5}
+        )
+        entry = await flow.async_step_user(defaults)
+        self.assertEqual(
+            entry["data"], {"source": "tuya.testdoorbell_pic", "pulse_seconds": 5}
+        )
+        flow.hass.async_add_executor_job.assert_not_called()
+
+    async def test_repeated_events_extend_pulse_and_unload_cancels(self):
+        sensor = linked.LinkedRingSensor("source", 5)
+        sensor.hass = Mock(is_running=True)
+        await sensor.async_added_to_hass()
+        now = datetime.now(UTC)
+        first, second = Mock(), Mock()
+        with patch.object(linked, "async_call_later", side_effect=[first, second]):
+            old = event_state("unknown")
+            for index in (1, 0):
+                new = event_state((now - timedelta(seconds=index)).isoformat())
+                sensor._update(
+                    SimpleNamespace(data={"old_state": old, "new_state": new})
+                )
+                old = new
+        first.assert_called_once()
+        for cleanup in sensor.cleanup:
+            cleanup()
+        second.assert_called_once()
+
+    async def test_simulated_event_pulses_and_resets(self):
+        sensor = linked.LinkedRingSensor("source", 5)
+        sensor.hass = Mock(is_running=True)
+        await sensor.async_added_to_hass()
+        self.assertFalse(sensor._attr_is_on)
+        sensor._update(
+            SimpleNamespace(
+                data={
+                    "old_state": event_state("unknown"),
+                    "new_state": event_state(datetime.now(UTC).isoformat()),
+                }
+            )
+        )
+        self.assertTrue(sensor._attr_is_on)
+        _, delay, reset = linked.async_call_later.call_args.args
+        self.assertEqual(delay, 5)
+        reset(None)
+        self.assertFalse(sensor._attr_is_on)
+
+    async def test_startup_and_disconnect_cannot_leave_the_sensor_ringing(self):
+        sensor = linked.LinkedRingSensor("source", 5)
+        sensor.hass = Mock(is_running=False)
+        linked.er.async_get.return_value.async_get_entity_id.return_value = (
+            "event.front_door_doorbell_picture"
+        )
+        await sensor.async_added_to_hass()
+        self.assertEqual(
+            sensor._attr_extra_state_attributes,
+            {"source_entity": "event.front_door_doorbell_picture", "pulse_seconds": 5},
+        )
+        event = SimpleNamespace(
+            data={
+                "old_state": event_state("unknown"),
+                "new_state": event_state(datetime.now(UTC).isoformat()),
+            }
+        )
+        sensor._update(event)
+        self.assertFalse(sensor._attr_is_on)
+        sensor.hass.is_running = True
+        with patch.object(linked, "async_call_later") as timer:
+            sensor._update(event)
+            event.data["new_state"] = event_state("unavailable")
+            sensor._update(event)
+            timer.return_value.assert_called_once()
+        self.assertFalse(sensor._attr_available)
+        self.assertFalse(sensor._attr_is_on)
+
+    async def test_stale_and_reconnect(self):
+        now = datetime.now(UTC)
+        current = event_state(now.isoformat())
+        for old in (None, event_state("unavailable"), current):
+            self.assertFalse(linked.fresh_picture(old, current, now))
+        self.assertFalse(
+            linked.fresh_picture(
+                event_state("unknown"), current, now + timedelta(seconds=30)
+            )
+        )
+        self.assertFalse(linked.fresh_picture(current, event_state("unknown"), now))
+
+    async def test_form_translations(self):
+        self.assertEqual(
+            json.loads((ROOT / "strings.json").read_text()),
+            json.loads((ROOT / "translations/en.json").read_text()),
+        )

@@ -2,18 +2,34 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect to Tuya Intercom",
-        "description": "Enter your Tuya cloud project credentials.",
+        "title": "Use your existing Tuya doorbell",
+        "description": "Treat each new Doorbell picture event as a possible press. Test with a physical press before relying on it. Your existing camera stays in Tuya.",
+        "data": {
+          "source": "Doorbell picture event or cloud setup",
+          "pulse_seconds": "Ring sensor duration in seconds (1–60)"
+        }
+      },
+      "cloud": {
+        "title": "Connect a Tuya doorbell",
+        "description": "Use the credentials and data center from your Tuya Developer Platform cloud project. Enter a Device ID to connect one doorbell, or leave it blank to discover linked cameras.",
         "data": {
           "access_id": "Access ID",
           "access_secret": "Access Secret",
-          "endpoint": "OpenAPI endpoint"
+          "endpoint": "Project data center",
+          "device_id": "Device ID (optional)"
         }
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to Tuya",
-      "unknown": "Unexpected error"
+      "cannot_connect": "Unable to reach Tuya. Check your network and project data center.",
+      "invalid_auth": "Check the Access ID, Access Secret and project data center.",
+      "no_access": "Check device ownership, app account linking and API permissions in the Tuya project.",
+      "invalid_id": "Check the Device ID in your Tuya project.",
+      "no_devices": "No cameras found. Check the linked account or enter a Device ID.",
+      "api_error": "Tuya returned error {code}. Check your project API subscriptions, data center and Home Assistant clock."
+    },
+    "abort": {
+      "already_configured": "This source is already configured."
     }
   }
 }

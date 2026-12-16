@@ -1,55 +1,40 @@
-"""The Tuya Intercom integration."""
-
-from __future__ import annotations
-
-import logging
+"""Set up Tuya Intercom from Home Assistant's UI."""
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 
 from .api import TuyaAPI, TuyaAPIError
-from .const import CONF_ACCESS_ID, CONF_ACCESS_SECRET, CONF_ENDPOINT, DOMAIN, PLATFORMS
+from .const import CONF_SOURCE, DOMAIN, PLATFORMS
 from .coordinator import TuyaCoordinator
-
-_LOGGER = logging.getLogger(__name__)
-
-
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Set up the integration from YAML (unused)."""
-    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up Tuya Intercom from a config entry."""
-    hass.data.setdefault(DOMAIN, {})
-
-    api = TuyaAPI(
-        access_id=entry.data[CONF_ACCESS_ID],
-        access_secret=entry.data[CONF_ACCESS_SECRET],
-        endpoint=entry.data[CONF_ENDPOINT],
-    )
-
+    if CONF_SOURCE in entry.data:
+        await hass.config_entries.async_forward_entry_setups(entry, ["binary_sensor"])
+        return True
     try:
-        await hass.async_add_executor_job(api.get_token)
+        api = TuyaAPI(**entry.data)
     except TuyaAPIError as err:
-        _LOGGER.error("Failed to authenticate with Tuya: %s", err)
-        raise
+        raise ConfigEntryError(str(err)) from err
 
     coordinator = TuyaCoordinator(hass, api)
     await coordinator.async_config_entry_first_refresh()
-
-    hass.data[DOMAIN][entry.entry_id] = {
-        "api": api,
-        "coordinator": coordinator,
-    }
-
+    if not coordinator.data:
+        raise ConfigEntryError(
+            "No cameras found. Check Tuya account linking or set a Device ID."
+        )
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if unload_ok:
+    if CONF_SOURCE in entry.data:
+        return await hass.config_entries.async_unload_platforms(
+            entry, ["binary_sensor"]
+        )
+    if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data[DOMAIN].pop(entry.entry_id, None)
-    return unload_ok
+        return True
+    return False

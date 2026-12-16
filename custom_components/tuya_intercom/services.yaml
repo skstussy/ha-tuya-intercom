@@ -1,7 +1,0 @@
-answer:
-  name: Answer Call
-  description: Sends the best-match answer command to the target Tuya intercom.
-
-hangup:
-  name: Hang Up Call
-  description: Sends the best-match hangup command to the target Tuya intercom.
