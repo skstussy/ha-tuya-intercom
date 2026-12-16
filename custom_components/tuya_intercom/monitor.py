@@ -287,8 +287,11 @@ class Sentinel:
                         if self.busy():
                             break
                         await asyncio.sleep(1)
-        except (ValueError, ImportError, OSError):
+        except Exception:  # noqa: BLE001 - show only a fixed model error on the card
             self.status = "Model unavailable"
+            self.detail = (
+                "Check model access and storage. Apply to retry or stop monitoring."
+            )
 
     async def probe(self, server, alias):
         """Check live counters before the audio-only HTTP request times out."""

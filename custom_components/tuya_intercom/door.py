@@ -328,7 +328,9 @@ class Door:
             "sentinel": monitor.status,
             "analysis": monitor.summary() if user.is_admin else None,
             "audio_hint": monitor.hint,
-            "monitoring": bool(monitor.task and not monitor.task.done()),
+            # Keep Stop available if the model failed to load. Only an explicit
+            # stop clears the saved preference for the next HA restart.
+            "monitoring": monitor.task is not None,
             "last": monitor.last,
             "admin": user.is_admin,
             "answer": self.attendant.summary() if user.is_admin else None,

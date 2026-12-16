@@ -1023,6 +1023,16 @@ class SentinelTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.async_save.call_args.args[0]["enabled"])
         self.assertEqual(self.s.status, "Off")
 
+    async def test_model_failure_can_be_disabled_before_restart(self):
+        with patch.object(monitor, "load_model", side_effect=OSError("private path")):
+            await self.s.configure(True)
+            await self.s.task
+            self.assertEqual(self.s.status, "Model unavailable")
+            self.assertNotIn("private path", self.s.detail)
+            await self.s.configure(False)
+            self.assertIsNone(self.s.task)
+            self.assertFalse(self.store.async_save.call_args.args[0]["enabled"])
+
     async def test_direct_handoff_and_resume(self):
         ready = asyncio.Event()
         closed = asyncio.Event()
