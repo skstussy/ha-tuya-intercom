@@ -1,6 +1,6 @@
 # Answering service and voicemail
 
-This experimental service runs in Home Assistant even when dashboards are closed. It starts off. Once enabled, it waits 20 seconds after a linked ring. Choosing **Talk** on any connected dashboard claims the call, including while the microphone is connecting. A failed microphone request can therefore cancel automatic answering for that ring. **Listen**, viewing the camera and dismissing the alert leave the timer running. Pickup in Tuya Smart is invisible to HA.
+This experimental service runs in Home Assistant even when dashboards are closed. It starts off. Once enabled, it waits 18 seconds after Home Assistant receives a linked ring, then connects to the doorbell. The greeting starts when audio is ready. Choosing **Talk** on any connected dashboard claims the call, including while the microphone is connecting. A failed microphone request can therefore cancel automatic answering for that ring. **Listen**, viewing the camera and dismissing the alert leave the timer running. Pickup in Tuya Smart is invisible to HA.
 
 ## Before enabling
 
@@ -28,7 +28,7 @@ The result shows the clip duration and peak level after applying **Voice volume*
 
 ## Automatic replies
 
-To test automatic answering, leave camera views closed and press the physical bell once. Leave the call unanswered for 20 seconds plus connection time. **Test call** only tests the dashboard alert. **Talk** takes over from the service. Opening the video or using **Listen** alone leaves the timer running.
+To test automatic answering, leave camera views closed and press the physical bell once. Leave the call unanswered for 18 seconds plus connection time. **Test call** only tests the dashboard alert. **Talk** takes over from the service. Opening the video or using **Listen** alone leaves the timer running.
 
 For unanswered rings Home Assistant connects to the matched go2rtc stream and keeps one WebRTC connection for all prompts. It waits for incoming audio before greeting. If WebRTC provides no audio frames within four seconds, it tries the linked camera's [Direct audio](live-view.md#direct-audio) connection when available. SD playback, another Direct audio session or a native diagnostic check can prevent this. The service releases its connections on pickup, completion or failure. Keep the service off until you have verified both directions and the voice is audible at the door.
 

@@ -20,7 +20,7 @@ from .media_player import clip_wave, talk_link
 from .popup import SIGNAL
 from .replies import GREETING, NOTICE, OFFER, reply
 
-WAIT = 20
+WAIT = 18
 RETURN_WAIT = 4
 DEFAULT_VOICE_PERCENT = 65
 LIMIT = 10
@@ -136,6 +136,7 @@ class Attendant:
                 for pid, pipe in voices(self.hass).items()
             },
             "pipeline": self.pipeline,
+            "pickup_seconds": WAIT,
             "voice_percent": self.voice_percent,
             "delivery": self.delivery,
             "status": self.status,

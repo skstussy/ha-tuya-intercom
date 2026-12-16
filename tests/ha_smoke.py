@@ -346,6 +346,7 @@ async def check_attendant(hass):
         )
         await service.configure("test", "")
         assert service.summary()["voice_percent"] == 65
+        assert service.summary()["pickup_seconds"] == answer.WAIT == 18
         await service.set_voice_percent(72)
         saved = service.store.async_save.call_args.args[0]
         restored = answer.Attendant(linked)
@@ -361,7 +362,10 @@ async def check_attendant(hass):
         first = service.task
         service.ring("sensor", linked.source, linked.camera)
         assert first and service.task is first
+        await asyncio.sleep(0)
+        assert service.status == "Waiting for pickup" and not first.done()
         await service.interrupt()
+        assert first.cancelled() and service.status == "Ready"
         speaker.async_play_media.assert_not_awaited()
         await service.test_voice("test")
         speaker.async_play_media.assert_awaited_once()

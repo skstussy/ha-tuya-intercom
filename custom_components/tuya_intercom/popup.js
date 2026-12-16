@@ -1867,7 +1867,7 @@
               <label>Public delivery instructions (optional)
                 <input id="delivery" maxlength="160" placeholder="Leave blank to offer voicemail">
               </label>
-              <p>Answers after 20 seconds. Talk takes over. Visitors can ask about deliveries, contacting the owner, time and date. Never enter access codes or private details.</p>
+              <p><span id="pickupDelay"></span> Talk takes over. Visitors can ask about deliveries, contacting the owner, time and date. Never enter access codes or private details.</p>
               <div class="pair"><button id="answerSave">Enable</button><button id="answerOff" hidden>Turn off</button></div>
               <div class="bar split">Private voicemail<small id="mailCount"></small></div>
               <p>HA keeps the latest 10 messages for administrators. Each can be up to 30 seconds long.</p>
@@ -1981,7 +1981,7 @@
       el("snapshot").onclick = () => this.fetch("snapshot");
       el("answerSave").onclick = () => {
         const pipeline = el("pipeline").value;
-        if (!pipeline || !window.confirm("Enable automatic answering after 20 seconds? Verify your Wyoming speech services run locally and the greeting is audible. Visitors can hear your delivery instructions. After a recording notice, requested messages are kept in HA and may be included in backups. This setting survives restarts.")) return;
+        if (!pipeline || !window.confirm("Enable automatic answering? " + el("pickupDelay").textContent + " Verify your Wyoming speech services run locally and the greeting is audible. Visitors can hear your delivery instructions. After a recording notice, requested messages are kept in HA and may be included in backups. This setting survives restarts.")) return;
         this.fetch("answer", {enabled:true, pipeline, delivery:el("delivery").value.trim()});
       };
       el("answerOff").onclick = () => this.fetch("answer", {enabled:false, delivery:this.data.answer.delivery});
@@ -2406,6 +2406,9 @@
         return;
       }
       const {pipeline, choices, messages, delivery, status} = service;
+      el("pickupDelay").textContent = Number.isInteger(service.pickup_seconds)
+        ? "Home Assistant starts connecting after " + service.pickup_seconds + " seconds without pickup."
+        : "Home Assistant answers unanswered rings.";
       const enabled = !!pipeline;
       const voice = el("pipeline"), list = el("mailList");
       const key = JSON.stringify([choices,pipeline,delivery]);

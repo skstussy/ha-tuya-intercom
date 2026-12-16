@@ -112,6 +112,10 @@ Keep manual speaker tests separate from Live view. Check go2rtc audio packets du
 
 Keep open extends the current incoming audio session with the video. The card warns if incoming audio expires while the microphone remains on. A Home Assistant test checks renewal, ownership, permission changes, cancellation and idle expiry.
 
+## 0.6.5
+
+Reduce the wait for an unanswered ring from 20 to 18 seconds. The dashboard and confirmation prompt show the delay used by Home Assistant.
+
 ### Test coverage
 
 | Check | Evidence |

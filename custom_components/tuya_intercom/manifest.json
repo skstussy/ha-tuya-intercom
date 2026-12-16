@@ -20,5 +20,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/skstussy/ha-tuya-intercom/issues",
   "requirements": ["numpy>=1.26.0,<3", "aiomqtt>=2.0.0,<3", "av>=14.0.0", "aiortc>=1.14.0,<2", "tinytuya==1.21.2"],
-  "version": "0.6.4"
+  "version": "0.6.5"
 }
