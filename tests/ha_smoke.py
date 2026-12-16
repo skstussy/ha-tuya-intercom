@@ -98,7 +98,21 @@ async def main():
             speaker = media_player.DoorSpeaker(linked)
             speaker.hass = hass
             data = await speaker.load(media_player.TEST_SOUND)
-            assert media_player.clip_wave(data, 0.5).startswith(b"RIFF")
+            wav = media_player.clip_wave(data, 0.5)
+            assert wav.startswith(b"RIFF")
+            hass.data[media_player.CLIPS] = {"demo": wav}
+            request = SimpleNamespace(app={media_player.KEY_HASS: hass})
+            response = await media_player.ClipView().get(request, "demo")
+            assert (
+                response.body == wav and response.headers["Cache-Control"] == "no-store"
+            )
+            del hass.data[media_player.CLIPS]
+            try:
+                await media_player.ClipView().get(request, "demo")
+            except media_player.web.HTTPNotFound:
+                pass
+            else:
+                raise AssertionError("Expired clip remained accessible")
             try:
                 await speaker.load("https://example.invalid/clip.mp3")
             except ValueError:

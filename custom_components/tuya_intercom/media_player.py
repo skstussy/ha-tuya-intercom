@@ -12,7 +12,7 @@ from urllib.parse import urljoin
 
 from aiohttp import ClientError, web
 from homeassistant.components import media_source, tts
-from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.media_player import (
     MediaPlayerDeviceClass,
@@ -49,7 +49,7 @@ class ClipView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request, token):
-        clip = request.app["hass"].data.get(CLIPS, {}).get(token)
+        clip = request.app[KEY_HASS].data.get(CLIPS, {}).get(token)
         if not clip:
             raise web.HTTPNotFound()
         return web.Response(
@@ -140,24 +140,29 @@ class DoorSpeaker(MediaPlayerEntity):
         token = secrets.token_hex(24)
         self.playing = asyncio.Event()
         self.async_write_ha_state()
+        failure = "Unable to prepare the local speaker clip"
         try:
             pcm = await self.load(media_id)
             clip = await self.hass.async_add_executor_job(
                 clip_wave, pcm, self.volume_level
             )
+            failure = "No verified go2rtc stream for this doorbell"
             target = await self.resolve()
             if not target:
                 raise ValueError
             if self.playing.is_set() or self.door.talk_until > monotonic():
                 return
             self.hass.data.setdefault(CLIPS, {})[token] = clip
+            failure = "Unable to sign the temporary speaker clip"
             path = async_sign_path(
                 self.hass, f"/api/tuya_intercom/clip/{token}", timedelta(seconds=20)
             )
+            failure = "No Home Assistant internal URL for speaker playback"
             base = get_url(self.hass, allow_external=False)
             self.target = target
             duration = len(pcm) / (RATE * 2)
             self.door.silence_until = monotonic() + duration + 2
+            failure = "go2rtc playback failed. Check internal URL reachability, FFmpeg and camera audio support"
             await self.post(target, "api/ffmpeg", file=base + path)
             if not self.playing.is_set():
                 try:
@@ -165,9 +170,7 @@ class DoorSpeaker(MediaPlayerEntity):
                 except TimeoutError:
                     pass
         except Exception:  # noqa: BLE001 - redact provider errors and temporary media links
-            raise HomeAssistantError(
-                "Check the local clip, HA internal URL and go2rtc speaker support"
-            ) from None
+            raise HomeAssistantError(failure) from None
         finally:
             self.hass.data.get(CLIPS, {}).pop(token, None)
             self.target = self.playing = None

@@ -4,6 +4,8 @@
 
 **Motion gallery** adds **Take photo** and remembers your automatic capture choice across restarts. Snapshots use a verified go2rtc stream when available and fall back to the Home Assistant camera. Home Assistant keeps up to 20 images for users with access to the camera and its picture event. View SD video clips in Tuya Smart.
 
+**Speaker playback** now uses the current Home Assistant HTTP application key to serve temporary audio clips. Failures identify the stage that failed without logging the clip URL. Audible playback still depends on go2rtc and camera support.
+
 1. Update the integration, restart Home Assistant and refresh each dashboard. Keep your current entries and card.
 2. Review **Recording & motion**. For event clips, choose **Events** before enabling **Video recording**. Check playback in Tuya Smart.
 3. As an administrator, try **Take photo**. To save future motion photos, turn on **Save motion photos** after upgrading from 0.3.2. Walk past the doorbell and check the gallery. The camera must send motion picture reports.
