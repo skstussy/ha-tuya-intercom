@@ -281,7 +281,7 @@
     }
 
     async start() {
-      if (this.talk.disabled || document.hidden || !this.isConnected) return;
+      if (this.talk.disabled || document.hidden || !this.isConnected || this.call) return;
       const session = this.call = new AbortController();
       session.native = this.nativeTalk;
       this.controls();
@@ -307,6 +307,7 @@
         if (!latest.allowed || !latest.stream || latest.stream !== this.route.stream) return fail();
         await bridge(current(), latest.stream, session.signal, stream => {
           if (session.signal.aborted) return;
+          if (document.hidden || !this.isConnected) return this.stop();
           this.remote = document.createElement("video");
           Object.assign(this.remote, { autoplay: true, muted: this.muted, playsInline: true, srcObject: stream });
           if (this.player) {
@@ -421,7 +422,8 @@
       if (!config.entity?.startsWith("camera.")) throw Error("Choose a camera entity.");
       this.camera = config.entity;
       this.data = null;
-      this.version = 0;
+      this.stamp = null;
+      this.version = (this.version || 0) + 1;
       this.shadowRoot.innerHTML = `
         <style>
           ha-card{display:block;overflow:hidden;color:var(--primary-text-color);font-size:14px}
@@ -630,8 +632,9 @@
       el("taken").textContent = "";
       if (!timestamp) return;
       try {
-        const item = await command(this.camera, "image", {timestamp});
-        if (this.stamp !== timestamp || !item || !this.isConnected) return;
+        const camera = this.camera;
+        const item = await command(camera, "image", {timestamp});
+        if (this.camera !== camera || this.stamp !== timestamp || !item || !this.isConnected) return;
         el("photo").src = "data:image/jpeg;base64," + item.jpeg;
         el("photo").hidden = false;
         el("taken").textContent = new Date(timestamp*1000).toLocaleString();

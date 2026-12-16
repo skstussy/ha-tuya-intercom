@@ -26,7 +26,7 @@ One device reported category `sp` in Home Assistant Core 2026.12.2. The table su
 | `movement_detect_pic` | A separate motion picture field was present. |
 | Commands | Motion sensitivity, motion alarm, motion recording, video recording, recording mode and storage formatting. No answer or hangup command appeared. |
 
-The diagnostic record alone cannot tell us what caused the last picture. A physical press test is still pending. The custom integration has no two-way audio implementation.
+In a separate test on 0.2.0, a physical press turned the Ring sensor on for five seconds. A walk-by left it off. Talk works in the Tuya Smart app on this unit. [Dashboard playback and two-way talk](live-view.md) still need a hardware test in Home Assistant.
 
 ## Report another model
 

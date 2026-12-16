@@ -100,6 +100,48 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   permission({getTracks: () => [{stop: () => released = true}]});
   await settle();
   check(released && !view(), "late microphone permission cleanup");
+  ring(eventData);
+  await settle();
+  route.stream = "reassigned";
+  view().talk.click();
+  await settle();
+  check(rawMic === 1 && !view().call, "reject changed destination before capture");
+  view().close.click();
+  const video = document.createElement("canvas").captureStream(1).getVideoTracks()[0];
+  let signaled = false;
+  window.WebSocket = class {
+    constructor(url) {
+      check(url.protocol === "wss:" && url.searchParams.get("url") === "reassigned", "signed destination");
+      queueMicrotask(() => this.onopen());
+    }
+    send(json) {
+      if (JSON.parse(json).type === "webrtc/offer") {
+        signaled = true;
+        this.onmessage({data: JSON.stringify({type:"webrtc/answer", value:"example"})});
+      }
+    }
+    close() {}
+  };
+  window.RTCPeerConnection = class {
+    addTransceiver(track, options) { return {currentDirection:options.direction}; }
+    getTransceivers() { return [{currentDirection:"recvonly",receiver:{track:video}}]; }
+    async createOffer() { return {sdp:"example"}; }
+    async setLocalDescription(offer) { this.localDescription = offer; }
+    async setRemoteDescription() { this.connectionState = "connected"; this.onconnectionstatechange(); }
+    close() {}
+  };
+  ring(eventData);
+  await settle();
+  view().talk.click();
+  await settle();
+  const mic = { enabled:false, stop(){ this.enabled = false; } };
+  permission({getTracks:()=>[mic], getAudioTracks:()=>[mic]});
+  await settle();
+  check(signaled && mic.enabled && view().remote, "simulated WebRTC session");
+  view().talk.click();
+  check(!mic.enabled && !view().remote && view().player.muted, "release speaker and restore muted player");
+  view().close.click();
+  video.stop();
   result.textContent = "PASS";
 })().catch(error => result.textContent = String(error));
 </script>

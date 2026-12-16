@@ -24,6 +24,10 @@ Check the sensor’s `source_entity` attribute in **Developer tools → States**
 
 Check the event that changed in **Activity**, then inspect the automation trace. Confirm the selected entity is **Doorbell picture**. The 0.1.0 Ring sensor can trigger on motion. A picture can also be generated on reconnect by some devices. Repeat the [device test](devices.md) and disable the automation if it is unreliable.
 
+## Ring works but the dashboard stays closed
+
+Refresh every dashboard after the update. Check that the linked picture event and a single enabled Tuya camera belong to the same device. The viewing account needs access to the Ring sensor, event and camera. Open the camera directly to test playback. Suspended browsers can miss live events. See [live view and talk](live-view.md) for audio and discovery checks.
+
 ## Cloud login works but there are no entities
 
 Check the project’s linked account and data center. Try a specific Device ID if automatic discovery misses the device. Check project authorization and remaining API quota if updates stop. Reload the entry once and check for a redacted error code.

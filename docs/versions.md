@@ -8,7 +8,7 @@ Known limitations include token expiry, missed camera categories, false rings fr
 
 ## 0.2.0
 
-See [setup and changes](release.md). Hardware validation is still needed on each model.
+See the [0.2.0 release](https://github.com/skstussy/ha-tuya-intercom/releases/tag/0.2.0).
 
 - Select an existing Tuya **Doorbell picture** event without another login. The existing camera stays in Tuya.
 - Turn a new picture timestamp into a Ring sensor pulse. The default is five seconds. Another event extends the pulse.
@@ -16,15 +16,19 @@ See [setup and changes](release.md). Hardware validation is still needed on each
 - In optional cloud mode, select a device by ID, renew expired tokens and show call buttons only for recognized Boolean commands.
 - Export status and command names without copying picture data or credential values.
 
-### What still needs testing
+## 0.3.0
+
+See the [release notes](release.md) and [live view guide](live-view.md). Linked rings open the paired camera on connected dashboards. A dashboard card offers on-demand viewing. Two-way audio uses native WebRTC or a matching go2rtc stream.
+
+### Test coverage
 
 | Check | Evidence |
 | --- | --- |
-| Event selection, pulse timing, token renewal and response parsing | 14 offline tests passed. |
+| Event selection, timing, cloud responses, stream matching, SD status and sound events | 21 offline tests. |
 | Home Assistant event handling | On Core 2026.12.2 a simulated event produced a pulse, a timed reset and clean recovery after a disconnect. |
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
-| Install, restart and reload | Live upgrade verification pending. |
-| Button press versus motion | Physical comparison pending. |
-| Live video and call controls | No verified model-specific result. Two-way audio is unsupported. |
+| Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
+| Dashboard and permissions | Automated tests use simulated cameras and users. |
+| Live upgrade, video and two-way audio | Physical verification in Home Assistant pending. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

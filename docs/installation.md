@@ -31,6 +31,8 @@ For a public repository, open **HACS → ⋮ → Custom repositories**. Add the 
 
 ## Upgrade and rollback
 
+For 0.2.0 → 0.3.0, keep the existing linked entry. Update the integration, restart Home Assistant, then fully refresh each dashboard or reopen the companion app. The integration loads the dashboard module automatically. Test [live view and talk](live-view.md) before relying on the popup. The integration requires Home Assistant 2024.7 or later. Dashboard features target Core 2026.12.2 and can vary with frontend versions.
+
 Use one update method at a time. Before switching from a manual copy to Marketplace, preserve your existing folder and check the offered version. Installing an older branch over a newer build may remove features.
 
 To roll back a manual update, remove any entries that require features absent from the older version, restore the entire saved folder and restart Home Assistant. Check that the original Tuya camera and events still appear. For a managed installation, choose the previous version if available or restore your Home Assistant backup.

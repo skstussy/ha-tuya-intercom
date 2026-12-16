@@ -5,6 +5,8 @@ If Home Assistant already shows an event called **Doorbell picture**, start with
 | I want to… | Guide |
 | --- | --- |
 | See what the 83225EPC reports | [Device support](devices.md) |
+| See who rang, listen or talk | [Live view and two-way talk](live-view.md) |
+| Check storage, browse snapshots, announce or monitor sounds | [Intercom card and mobile app](intercom-card.md) |
 | Show a camera and try a picture alert | [Dashboard and alerts](examples.md) |
 | Install, update or roll back | [Installation](installation.md) |
 | Connect a Tuya developer project | [Cloud setup](configuration.md) |
