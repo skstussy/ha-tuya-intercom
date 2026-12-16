@@ -66,6 +66,10 @@ data:
   media_content_id: media-source://media_source/local/welcome.wav
 ```
 
+## Answering service
+
+Administrators can select an English Wyoming pipeline and review messages on this card. Read the [setup and privacy guide](answering.md) before enabling automatic replies. Monitoring and automatic answering are independent.
+
 ## Audio Sentinel
 
 **Listening · go2rtc** means Sentinel has classified audio from the matched go2rtc stream. **Listening · Tuya** means it is using the linked camera’s native RTSP feed. If both fail, Sentinel retries in 30 seconds. Check **Live view → Listen** for sound and confirm go2rtc can provide a compatible audio track over fragmented MP4. A working WebRTC video stream alone cannot confirm audio support. Browser microphone permission is unnecessary for monitoring.

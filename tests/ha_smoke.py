@@ -153,6 +153,10 @@ async def check_attendant(hass):
         assert first and service.task is first
         await service.interrupt()
         speaker.async_play_media.assert_not_awaited()
+        await service.test_voice("test")
+        speaker.async_play_media.assert_awaited_once()
+        assert not service.messages
+        tts_id.reset_mock()
         service.target = speaker.resolve.return_value
         speech.return_value.async_process_audio_stream = AsyncMock(
             side_effect=[

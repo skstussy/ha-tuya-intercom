@@ -805,6 +805,7 @@
             <section>
               <p id="answerInfo" role="status"></p>
               <label>Local voice pipeline<select id="pipeline"></select></label>
+              <button id="voiceTest">Test voice at door</button>
               <label>Public delivery instructions (optional)
                 <input id="delivery" maxlength="160" placeholder="Leave blank to offer voicemail">
               </label>
@@ -849,6 +850,11 @@
         this.fetch("answer", {enabled:true, pipeline, delivery:el("delivery").value.trim()});
       };
       el("answerOff").onclick = () => this.fetch("answer", {enabled:false, delivery:this.data.answer.delivery});
+      el("voiceTest").onclick = () => {
+        if (window.confirm("Play a short voice test at the door using the current speaker volume?")) {
+          this.fetch("test_voice", {pipeline:el("pipeline").value});
+        }
+      };
       el("mailList").onchange = () => this.dropAudio();
       el("answering").ontoggle = () => { if (!el("answering").open) this.dropAudio(); };
       el("mailLoad").onclick = () => this.loadMessage();
@@ -1061,7 +1067,7 @@
         enabled && !choices[pipeline] ? "The saved pipeline is missing. Choose a replacement." :
         enabled ? status : "Check the doorbell speaker before enabling automatic replies.";
       el("answerSave").textContent = enabled ? "Save changes" : "Enable";
-      el("answerSave").disabled = !available;
+      el("voiceTest").disabled = el("answerSave").disabled = !available;
       el("answerOff").hidden = !enabled;
       el("mailCount").textContent = messages.length + " of 10";
       el("mailbox").hidden = !messages.length;
@@ -1096,6 +1102,10 @@
       const el = this.$;
       if (action !== "status") {
         this.pendingAction = action;
+        if (action === "test_voice") {
+          el("voiceTest").disabled = true;
+          el("answerInfo").textContent = "Sending voice test…";
+        }
         for (const id of ["snapshot","capture","clear"]) el(id).disabled = true;
         if (action === "snapshot") el("photosInfo").textContent = "Taking photo…";
       }
@@ -1104,6 +1114,10 @@
         if (this.version !== version || !this.isConnected) return;
         this.data = data;
         this.answering(data);
+        if (action === "test_voice") {
+          el("answerError").textContent = "";
+          el("answerInfo").textContent = "Voice test sent. Confirm it was audible outside.";
+        }
         if (action === "answer" || action === "delete_mail") el("answerError").textContent = "";
         if (action !== "status") el("error").textContent = "";
         const { storage, images, last } = data;
@@ -1171,6 +1185,9 @@
           for (const id of ["motionState","motionTip","recordTip","space","photosInfo","count","speaker","sentinel","detection"]) el(id).textContent = "";
           for (const input of this.shadowRoot.querySelectorAll("#record .row, #photos .row")) input.hidden = true;
           el("snapshot").hidden = el("clear").hidden = true;
+        } else if (action === "test_voice") {
+          if (this.data) this.answering(this.data);
+          el("answerError").textContent = "Voice test failed. Check the local pipeline, speaker volume and go2rtc playback.";
         } else if (action === "answer" || action === "delete_mail") {
           el("answerError").textContent = "Change failed. Check speaker, pipeline and access.";
         } else el("error").textContent = action === "snapshot" ?

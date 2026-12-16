@@ -10,6 +10,7 @@ from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.components import camera, websocket_api
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -234,6 +235,7 @@ class Door:
                 "talk",
                 "end",
                 "answer",
+                "test_voice",
                 "mail",
                 "delete_mail",
             ]
@@ -306,21 +308,26 @@ async def door_command(hass, connection, msg):
         return
     if action == "delete_mail":
         await door.attendant.delete(msg.get("timestamp"))
-    elif action == "answer":
+    elif action in ("answer", "test_voice"):
         pipeline = msg.get("pipeline", "")
-        if pipeline and (
+        if (pipeline or action == "test_voice") and (
             not check(entity, POLICY_CONTROL)
             or not door.speaker
             or not check(door.speaker.entity_id, POLICY_CONTROL)
-            or not msg.get("enabled")
+            or (action == "answer" and not msg.get("enabled"))
         ):
             connection.send_error(
                 msg["id"], "unauthorized", "Camera and speaker control required"
             )
             return
         try:
-            await door.attendant.configure(pipeline, msg.get("delivery", "").strip())
-        except ValueError:
+            if action == "test_voice":
+                await door.attendant.test_voice(pipeline)
+            else:
+                await door.attendant.configure(
+                    pipeline, msg.get("delivery", "").strip()
+                )
+        except (ValueError, HomeAssistantError):
             connection.send_error(
                 msg["id"], "unavailable", "Check the voice pipeline and speaker"
             )

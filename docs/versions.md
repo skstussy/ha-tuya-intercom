@@ -36,15 +36,15 @@ The card discovers linked Tuya motion and recording controls. Administrators can
 
 Audio Sentinel tries the matched go2rtc audio stream before the native Tuya camera. The card shows which source delivered audio to the classifier.
 
-## 0.3.5
+## 0.4.0
 
-Listen and Talk appear over the video. A microphone meter shows outgoing activity on supported browsers. Short, camera-specific captions display Audio Sentinel detections.
+Listen and Talk appear over the video. A microphone meter shows outgoing activity on supported browsers. Short, camera-specific captions display Audio Sentinel detections. The optional [answering service](answering.md) uses local speech recognition and text to speech.
 
 ### Test coverage
 
 | Check | Evidence |
 | --- | --- |
-| Event selection, timing, cloud responses, stream matching, linked controls, SD status and sound events | 27 offline tests. |
+| Event selection, timing, cloud responses, stream matching, linked controls, SD status, sound events and visitor questions | 29 offline tests. |
 | Home Assistant event handling | On Core 2026.12.2 a simulated event produced a pulse, a timed reset and clean recovery after a disconnect. |
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |

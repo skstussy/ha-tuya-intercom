@@ -9,6 +9,7 @@ from urllib.parse import urljoin
 from aiohttp import ClientTimeout
 from homeassistant.components import assist_pipeline, stt, tts
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -183,7 +184,10 @@ class Attendant:
             return
         if self.speaking and self.door.speaker and self.door.speaker.playing:
             try:
-                await self.door.speaker.async_media_stop()
+                async with asyncio.timeout(3):
+                    await self.door.speaker.async_media_stop()
+            except (HomeAssistantError, TimeoutError):
+                self.status = "Playback stop unconfirmed"
             finally:
                 task.cancel()
         else:
@@ -269,13 +273,8 @@ class Attendant:
         finally:
             self.window = None
 
-    async def say(self, text):
-        self.status = "Speaking at door"
-        pipe = self.check()
-        speaker = self.door.speaker
-        if not speaker.volume_level or await speaker.resolve() != self.target:
-            raise ValueError
-        media = tts.generate_media_source_id(
+    def prompt(self, pipe, text):
+        return tts.generate_media_source_id(
             self.hass,
             text,
             engine=pipe.tts_engine,
@@ -283,6 +282,33 @@ class Attendant:
             options={"voice": pipe.tts_voice} if pipe.tts_voice else {},
             cache=False,
         )
+
+    async def test_voice(self, pipeline):
+        """Only send a fixed sample. No audio input or configuration change."""
+        speaker = self.door.speaker
+        pipe = voices(self.hass).get(pipeline)
+        if (
+            not pipe
+            or (self.task and not self.task.done())
+            or not speaker
+            or not speaker.volume_level
+        ):
+            raise ValueError
+        target = await speaker.resolve()
+        if not target:
+            raise ValueError
+        media = self.prompt(pipe, "Hello. This is a doorbell speaker test.")
+        await speaker.async_play_media(
+            "music", media, require_delivery=True, expected_target=target
+        )
+
+    async def say(self, text):
+        self.status = "Speaking at door"
+        pipe = self.check()
+        speaker = self.door.speaker
+        if not speaker.volume_level or await speaker.resolve() != self.target:
+            raise ValueError
+        media = self.prompt(pipe, text)
         self.speaking = True
         try:
             await speaker.async_play_media(
