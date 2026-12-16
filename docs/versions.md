@@ -80,6 +80,10 @@ Talk can receive audio even when the previous preview lacked a track. Test a nat
 
 The card groups all settings and media sections in a single **Intercom controls** row, closed by default. Calls, live video and status messages stay outside it.
 
+## 0.5.7
+
+Live view negotiates an empty microphone channel on compatible go2rtc streams. Starting and stopping Talk reuses the video connection. Older players can still reconnect when needed.
+
 ### Test coverage
 
 | Check | Evidence |
@@ -89,7 +93,7 @@ The card groups all settings and media sections in a single **Intercom controls*
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
 | Dashboard and permissions | Automated tests use simulated cameras and users. |
-| Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks simultaneous 440 Hz outgoing PCMU and 880 Hz incoming audio, mic mute, resume and connection release. It uses no physical doorbell. |
+| Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks simultaneous 440 Hz outgoing PCMU and 880 Hz incoming audio, mic mute, resume, two Talk sessions on one video connection and connection release. It uses no physical doorbell. |
 | Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. Incoming audio and automated announcements still need physical verification. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

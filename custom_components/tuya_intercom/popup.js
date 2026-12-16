@@ -110,9 +110,28 @@
   }
   customElements.define("tuya-sound-caption", SoundCaption);
 
+  // Only an explicit Talk action can call this. Live view offers an empty sender.
+  async function microphoneFor(signal, fail) {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: { ideal: 1 }, autoGainControl: { ideal: true },
+        echoCancellation: { ideal: true }, noiseSuppression: { ideal: true } }
+    });
+    const release = () => stream.getTracks().forEach(track => track.stop());
+    if (signal.aborted) {
+      release();
+      return;
+    }
+    signal.addEventListener("abort", release, { once:true });
+    const [track] = stream.getAudioTracks();
+    if (!track || track.readyState === "ended") throw new DOMException("Missing audio track", "NotReadableError");
+    track.enabled = false;
+    if (track.kind === "audio" && "contentHint" in track) track.contentHint = "speech";
+    track.onended = fail;
+    return stream;
+  }
+
   // The WebRTC Camera integration proxies signaling to its own go2rtc server.
-  // Viewers negotiate receive-only tracks. Only the Talk action may request a mic.
-  async function bridge(hass, name, signal, ready, fail, talk = false) {
+  async function bridge(hass, name, signal, ready, fail, {stream, reserve} = {}) {
     if (!/^[\w][\w.-]{0,127}$/.test(name)) throw Error();
     const path = "/api/webrtc/ws?url=" + encodeURIComponent(name);
     const signed = await hass.callWS({ type: "auth/sign_path", path });
@@ -120,12 +139,11 @@
     const url = new URL(hass.hassUrl(signed.path));
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const peer = new RTCPeerConnection();
-    let socket, microphone;
-    const timer = setTimeout(fail, talk ? 20000 : 12000);
+    let socket;
+    const timer = setTimeout(fail, stream ? 20000 : 12000);
     signal.addEventListener("abort", () => {
       clearTimeout(timer);
       // An ended receiver on a mobile browser must never prevent closing the transport.
-      try { microphone?.getTracks().forEach(track => track.stop()); } catch {}
       try { peer.getTransceivers().forEach(t => t.receiver?.track?.stop()); } catch {}
       try { peer.close(); } finally { socket?.close(); }
     }, { once: true });
@@ -162,35 +180,31 @@
       if (signal.aborted) return;
       try {
         let track, outbound;
-        if (talk) {
-          microphone = talk === true ? await navigator.mediaDevices.getUserMedia({
-            audio: { channelCount: { ideal: 1 }, autoGainControl: { ideal: true },
-              echoCancellation: { ideal: true }, noiseSuppression: { ideal: true } }
-          }) : talk.stream;
-          if (signal.aborted) {
-            microphone.getTracks().forEach(track => track.stop());
-            return;
-          }
-          [track] = microphone.getAudioTracks();
+        if (stream) {
+          [track] = stream.getAudioTracks();
           if (!track || track.readyState === "ended") return fail({name:"NotReadableError"});
           track.enabled = false;
-          if (talk === true && track.kind === "audio" && "contentHint" in track) track.contentHint = "speech";
           track.onended = fail;
           outbound = peer.addTransceiver(track, { direction: "sendonly" });
+        } else if (reserve) {
+          outbound = peer.addTransceiver("audio", { direction: "sendonly" });
         }
         peer.addTransceiver("video", { direction: "recvonly" });
         peer.addTransceiver("audio", { direction: "recvonly" });
+        let connected = false;
         peer.onconnectionstatechange = () => {
           if (signal.aborted) return;
           if (["failed", "closed", "disconnected"].includes(peer.connectionState)) return fail();
-          if (peer.connectionState !== "connected") return;
+          if (peer.connectionState !== "connected" || connected) return;
+          connected = true;
           const tracks = peer.getTransceivers()
             .filter(t => t.currentDirection === "recvonly").map(t => t.receiver.track);
-          if ((talk && outbound.currentDirection !== "sendonly") ||
+          if ((stream && outbound.currentDirection !== "sendonly") ||
               !tracks.some(t => t.kind === "video")) return fail();
           clearTimeout(timer);
           if (track) track.enabled = true;
-          ready(new MediaStream(tracks), track, peer);
+          ready(new MediaStream(tracks), track, peer,
+            reserve && outbound?.currentDirection === "sendonly" ? outbound.sender : null);
         };
         await peer.setLocalDescription(await peer.createOffer());
         send("webrtc/offer", peer.localDescription.sdp);
@@ -559,13 +573,20 @@
       this.preview = null;
     }
 
-    async fallback() {
+    async fallback(reserve = window.isSecureContext && !!navigator.mediaDevices?.getUserMedia &&
+      !!window.RTCRtpSender?.prototype.replaceTrack) {
       if (this.triedPreview || !this.isConnected || this.call || !this.route?.stream) return;
       this.triedPreview = true;
       const session = this.preview = new AbortController();
       const failed = () => {
         if (session.signal.aborted) return;
+        if (this.call?.preview === session) this.stop();
         this.cancelPreview();
+        if (reserve && session.offering && !session.peer && !this.call) {
+          // Some bridges reject a preview with a backchannel. Retry receive-only once.
+          this.triedPreview = false;
+          return this.fallback(false);
+        }
         if (this.player?.tagName === "VIDEO") {
           this.player.srcObject = null;
           this.player.remove();
@@ -576,10 +597,12 @@
       };
       try {
         const latest = await routeFor(this.camera);
-        if (session.signal.aborted || this.call) return;
+        if (session.signal.aborted || this.call?.native) return;
         if (!latest.allowed || latest.stream !== this.route.stream) return failed();
-        await bridge(current(), latest.stream, session.signal, (stream, _track, peer) => {
-          if (session.signal.aborted || !this.isConnected || this.call) return;
+        session.offering = true;
+        await bridge(current(), latest.stream, session.signal, (stream, _track, peer, sender) => {
+          if (session.signal.aborted || !this.isConnected) return;
+          if (this.call?.native) return this.cancelPreview();
           if (!this.videoFailed && this.playback !== "Connecting…" && this.playback !== "Video only") return this.cancelPreview();
           clearTimeout(this.watchdog);
           this.player = document.createElement("video");
@@ -595,11 +618,14 @@
           this.watchdog = setTimeout(failed, 8000);
           this.retry.hidden = true;
           this.playback = "Connecting WebRTC…";
+          this.capable = false;
+          this.streamType = undefined;
           this.view.replaceChildren(this.player);
           session.peer = peer;
+          session.sender = sender;
           this.useAudio(peer, stream);
           this.controls();
-        }, failed);
+        }, failed, {reserve});
       } catch { failed(); }
     }
 
@@ -943,8 +969,7 @@
       if (this.talk.disabled || document.hidden || !this.isConnected || this.call) return;
       broadcast?.abort();
       if (!this.explicitMute) {
-        // The preview may have no audio. The new Talk peer negotiates its own
-        // receiver. Unlock playback on the user's gesture, before awaiting HA.
+        // Unlock playback on the user's gesture, before awaiting HA.
         this.prepareOutput();
         this.muted = false;
         if (!this.listen.disabled) this.sound(false);
@@ -1004,8 +1029,40 @@
         if (session.signal.aborted) return;
         if (!latest.allowed || !latest.stream || latest.stream !== this.route.stream)
           return fail({name: "RouteChanged"});
-        // A second viewer can keep a Tuya session open in receive-only mode.
-        // Replace our viewer with one peer carrying video, listening and Talk.
+        const timeout = setTimeout(() => fail({name:"TimeoutError"}), 20000);
+        session.signal.addEventListener("abort", () => clearTimeout(timeout), {once:true});
+        const mic = await microphoneFor(session.signal, fail);
+        if (session.signal.aborted) return;
+        if (document.hidden || !this.isConnected || session.owner !== current()?.connection) return this.stop();
+        const preview = this.preview;
+        if (preview?.sender?.replaceTrack && preview.peer.connectionState === "connected") {
+          const sender = preview.sender;
+          const [track] = mic.getAudioTracks();
+          session.preview = preview;
+          // Detach even if Cancel arrives while replaceTrack is in flight. The
+          // browser queues sender operations in order and abort stops capture.
+          session.signal.addEventListener("abort", () => {
+            sender.replaceTrack(null).catch(() => {});
+          }, {once:true});
+          try {
+            await sender.replaceTrack(track);
+          } catch {
+            preview.sender = null;
+          }
+          if (session.signal.aborted) return;
+          if (preview !== this.preview || document.hidden || !this.isConnected ||
+              session.owner !== current()?.connection || track.readyState === "ended") return this.stop();
+          if (preview.sender) {
+            clearTimeout(timeout);
+            session.peer = preview.peer;
+            track.enabled = true;
+            this.micOn(track);
+            return;
+          }
+          session.preview = null;
+        }
+        // A player without a negotiated sender needs the original one-peer handoff.
+        clearTimeout(timeout);
         session.wasBridge = !!this.preview;
         session.replaced = true;
         this.releasePlayer();
@@ -1026,7 +1083,7 @@
           this.outputContext?.resume().catch(() => {});
           this.useAudio(peer, stream);
           this.micOn(track);
-        }, fail, true);
+        }, fail, {stream:mic});
       } catch (error) { fail(error?.code === "busy" ? {name: "SpeakerBusy"} : error); }
     }
 

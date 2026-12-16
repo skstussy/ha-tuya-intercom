@@ -42,7 +42,10 @@ class Player extends HTMLElement {
 customElements.define("ha-camera-stream", Player);
 let permission;
 Object.defineProperty(navigator, "mediaDevices", {value: {
-  getUserMedia() { rawMic++; return new Promise(resolve => permission = resolve); }
+  getUserMedia() { rawMic++; return new Promise((resolve,reject) => {
+    permission = resolve;
+    permission.deny = () => reject({name:"NotAllowedError"});
+  }); }
 }});
 window.WebSocket = class {
   constructor() { queueMicrotask(() => this.onopen()); }
@@ -352,11 +355,26 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
     close() {}
   };
   const peers = new Set();
+  let reserve = true, rejectAttach = false, rejectOffer = false;
   window.RTCPeerConnection = class {
     constructor() { this.track = video.clone(); peers.add(this); }
-    addTransceiver(track, options) { return {currentDirection:options.direction}; }
+    addTransceiver(track, options) {
+      if (track==="audio" && options.direction==="sendonly") {
+        this.reserved = true;
+        return {currentDirection:reserve ? "sendonly" : "inactive",sender:{
+          track:null,async replaceTrack(next) {
+            if (next && rejectAttach) throw Error("renegotiation needed");
+            this.track=next;
+          }
+        }};
+      }
+      return {currentDirection:options.direction};
+    }
     getTransceivers() { return [{currentDirection:"recvonly",receiver:{track:this.track}}]; }
-    async createOffer() { return {sdp:"example"}; }
+    async createOffer() {
+      if (this.reserved && rejectOffer) throw Error("unsupported preview");
+      return {sdp:"example"};
+    }
     async setLocalDescription(offer) { this.localDescription = offer; }
     async setRemoteDescription() { this.connectionState = "connected"; this.onconnectionstatechange(); }
     close() { peers.delete(this); }
@@ -509,7 +527,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   view().player.emit("camera-stream-status-changed", {disconnected:true});
   await settle();
   const prior = view().preview;
-  check(peers.size === 1 && prior.peer, "one receive peer");
+  check(peers.size === 1 && prior.peer && prior.sender && !prior.sender.track, "one peer with empty sender");
   const mediaActions = [];
   hass.callWS = async msg=>{
     mediaActions.push(msg.action);
@@ -527,11 +545,21 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   hass.callWS=originalWS;
   view().talk.click();
   await settle();
-  check(prior.signal.aborted && prior.peer.track.readyState === "ended" && peers.size === 1, "release prior peer before talking");
+  const initialPickups = pickups.length;
+  const originalVideo = view().player;
+  check(!prior.signal.aborted && !prior.sender.track && peers.size === 1, "keep preview during permission");
+  permission.deny();
+  await settle();
+  check(!view().call && view().player===originalVideo && !prior.sender.track &&
+    pickups.length===initialPickups, "denied microphone preserves preview without pickup");
+  view().talk.click();
+  await settle();
   const input = video.clone();
   permission({getTracks:()=>[input],getAudioTracks:()=>[input]});
   await settle();
-  check(view().call.live && peers.size === 1, "only the call owns a connection");
+  check(view().call.live && peers.size === 1 && view().call.peer===prior.peer &&
+    view().player===originalVideo && prior.sender.track===input && pickups.length===initialPickups+1,
+    "Talk reuses video and only picks up after attaching");
   Object.defineProperty(document, "hidden", {configurable:true, value:true});
   document.dispatchEvent(new Event("visibilitychange"));
   await settle();
@@ -545,6 +573,39 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   await settle();
   window.dispatchEvent(new Event("pagehide"));
   check(!view() && !peers.size, "pagehide releases preview");
+  for (const mode of ["offer", "inactive", "attach", "disconnect", "cancel"]) {
+    rejectOffer = mode === "offer";
+    reserve = mode !== "inactive";
+    rejectAttach = mode === "attach";
+    const before = rawMic, answered = pickups.length;
+    openCall();
+    await settle();
+    view().player.emit("camera-stream-status-changed", {disconnected:true});
+    await settle();
+    const preview = view().preview;
+    check(preview?.peer && peers.size===1 && rawMic===before && !!preview.sender===(reserve && !rejectOffer),
+      "safe preview for " + mode);
+    view().talk.click();
+    await settle();
+    if (mode==="cancel") view().talk.click();
+    const track = video.clone();
+    permission({getTracks:()=>[track],getAudioTracks:()=>[track]});
+    await settle();
+    if (mode==="cancel") {
+      check(!view().call && !preview.sender.track && pickups.length===answered &&
+        track.readyState==="ended" && peers.has(preview.peer), "cancel pending mic and keep preview");
+    } else if (mode==="disconnect") {
+      check(view().call.live && view().call.peer===preview.peer,"attached before disconnect");
+      preview.peer.connectionState="failed";
+      preview.peer.onconnectionstatechange();
+      check(!view().call && track.readyState==="ended" && !peers.size,"lost peer releases mic");
+    } else {
+      check(preview.signal.aborted && peers.size===1 && view().call.live && view().remote &&
+        rawMic===before+1, "single microphone handoff after rejected " + mode);
+    }
+    view().close.click();
+    check(track.readyState==="ended" && !peers.size, "release after " + mode);
+  }
   fixture.incoming = {sensor:eventData.sensor,ring:"fresh-after-notification",remaining:12};
   hass.callWS = async ()=>fixture;
   await card.fetch();
