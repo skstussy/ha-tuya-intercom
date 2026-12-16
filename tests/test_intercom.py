@@ -219,6 +219,47 @@ class CallCheckTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RecordingTests(unittest.IsolatedAsyncioTestCase):
+    def test_sd_stage_and_reply_are_distinct(self):
+        native = type("NativeRelayPlaybackError", (RuntimeError,), {})
+        cases = {
+            "Native security level is unsupported by this transport": "sd_security",
+            "Native token selects a server-managed session": "sd_cloud",
+            "Camera refused native session (close_reason=12)": "sd_camera_busy",
+            "Camera refused native session (close_reason=6)": "sd_refused",
+            "Camera returned an invalid catalog reply: secret": "sd_day_reply",
+            "Camera returned an invalid recording month reply: secret": "sd_month_reply",
+            "Camera MQTT protocol version is unknown": "sd_inventory",
+            "Camera did not report SD status after wake": "sd_status",
+            "Timed out waiting for a usable native IMM answer": "sd_no_answer",
+        }
+        for message, code in cases.items():
+            error = native(message)
+            error.__cause__ = TimeoutError("private")
+            self.assertEqual(sd_access.failure_code(error), code)
+        timeout = TimeoutError("private")
+        timeout.sd_phase = "ice_nomination"
+        self.assertEqual(sd_access.failure_code(timeout), "sd_path")
+        timeout.sd_phase = "private"
+        self.assertEqual(sd_access.failure_code(timeout), "sd_timeout")
+        js = (ROOT / "popup.js").read_text(encoding="utf-8")
+        for code in (*sd_access.SD_REASONS.values(), *sd_access.PHASES.values()):
+            self.assertIn(code + ":", js)
+
+    def test_sd_month_is_bounded_and_separate(self):
+        backend = Mock()
+        date = datetime(2026, 12, 16).date()
+        query = backend.recording_days_for_month
+        query.return_value = [date, date, date.replace(day=1)]
+        self.assertEqual(
+            sd_access.recording_days(backend, "front", date, None),
+            ["2026-12-01", "2026-12-16"],
+        )
+        query.assert_called_once_with("front", date.replace(day=1), cancel_event=None)
+        backend.recordings_for_days.assert_not_called()
+        query.return_value = [date.replace(month=11)]
+        with self.assertRaises(ValueError):
+            sd_access.recording_days(backend, "front", date, None)
+
     def test_sd_errors_do_not_leak_device_or_session(self):
         runtime = type("NativeRelayRuntimeError", (RuntimeError,), {})
         outer = RuntimeError("private device")

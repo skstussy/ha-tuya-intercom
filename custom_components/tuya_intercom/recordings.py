@@ -229,7 +229,13 @@ class Recordings:
             raise ValueError
         device = self.door.device_id
         day = msg.get("day")
-        if day:
+        month = msg.get("month")
+        if month:
+            operation, args = (
+                sd_access.recording_days,
+                (date.fromisoformat(month + "-01"),),
+            )
+        elif day:
             operation, args = sd_access.browse, (date.fromisoformat(day),)
         else:
             clip = self.sd_rows[(msg["start"], msg["end"])]
@@ -258,6 +264,8 @@ class Recordings:
             pending.add_done_callback(settled)
         if self.closed or device != self.door.device_id:
             raise ValueError
+        if month:
+            return {"days": result}
         if day:
             self.sd_rows = result
             return {"rows": sorted(result.keys())}

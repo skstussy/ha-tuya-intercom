@@ -390,6 +390,7 @@ def listen(hass, connection, msg):
         vol.Optional("clip"): vol.All(str, vol.Length(max=40)),
         vol.Optional("offset"): vol.All(int, vol.Range(min=0, max=33554432)),
         vol.Optional("day"): vol.All(str, vol.Length(max=10)),
+        vol.Optional("month"): vol.All(str, vol.Length(min=7, max=7)),
         vol.Optional("start"): int,
         vol.Optional("end"): int,
         vol.Optional("position"): int,

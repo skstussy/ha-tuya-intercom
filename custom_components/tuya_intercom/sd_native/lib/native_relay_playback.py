@@ -561,6 +561,9 @@ class NativeRelayPlaybackSession:
             raise
 
     def _annotate_connect_failure(self, error: BaseException) -> None:
+        # Tuya Intercom uses only these bounded stage names, never the raw trace.
+        if isinstance(error, Exception):
+            error.sd_phase = self._connect_phase
         if isinstance(error, Exception) and "signaling_details=" not in str(error):
             error.add_note(f"Native SD handshake: {self.transport_diagnostics}")
 

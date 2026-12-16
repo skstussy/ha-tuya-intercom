@@ -15,10 +15,10 @@ Tap **Incoming call** to open the video here with sound on. On-demand **Live vie
 
 Administrators with camera control can run a two-minute check.
 
-- **Watch HA** observes the linked doorbell�s selected device reports, HA ring, Talk and release. It needs no additional login.
+- **Watch HA** observes the linked doorbell’s selected device reports, HA ring, Talk and release. It needs no additional login.
 - **Watch HA + Tuya** uses the optional [SD link](#recordings) to listen for device and account messages from Tuya. SD browsing is unavailable during this check. A connected feed verifies subscription only. A partial feed can miss events.
 - **Stop check** disconnects early. The check opens no media, sends no call commands and leaves the answering service enabled if it was already on. It runs on HA even if the dashboard closes.
-- Only this doorbell�s event labels and elapsed times appear. The latest 16 entries stay in memory until the next check or integration reload. App identifiers are compared using a temporary digest. Raw messages and identifiers are never saved by the check.
+- Only this doorbell’s event labels and elapsed times appear. The latest 16 entries stay in memory until the next check or integration reload. App identifiers are compared using a temporary digest. Raw messages and identifiers are never saved by the check.
 
 A **43** line identifies a recognized doorbell event. A **308** line indicates a call signal. **Same ID** links it to the last observed app ring. A missing line does not establish that the device ignored a call. HA picture events alone do not identify a native call.
 
@@ -81,7 +81,8 @@ Each doorbell holds up to ten clips of up to 60 seconds and 32 MiB each. High bi
 1. Check for an existing recording in Tuya Smart. A ready card can be empty when video recording is off.
 2. In **Settings → Devices & services → Tuya Intercom**, open the linked entry's **⋮ → Reconfigure**. Choose the account region and app, then scan the QR code in that app and approve sign-in. Submit after approval. Keep the QR private.
 3. This optional login grants a Tuya app session with account access. Setup reads the device inventory to match the linked doorbell. HA keeps the session and only the matched camera's key and connection details in its config entry. **Reconfigure → Disconnect SD access** removes that local authorization. Manage the app session in Tuya for account-side revocation.
-4. Close live view. Choose **Recordings → SD card**, select a date and tap **Load day**. Select a time range. Longer recordings have a start-position slider. Open up to one minute at a time and press Play or **Download MP4**. A temporary excerpt is removed after transfer or expiry. No SD files are deleted, formatted or copied automatically to HA clips.
+4. Close live view. Choose **Recordings → SD card**, select a date and tap **Load day**. **Find days** optionally lists dates with recordings in the chosen month. If one command fails, the other may still work. A successful calendar query verifies that the camera answered a metadata request. Reading a clip requires a separate media connection.
+5. Select a time range. Longer recordings have a start-position slider. Open up to one minute at a time and press Play or **Download MP4**. A temporary excerpt is removed after transfer or expiry. No SD files are deleted, formatted or copied automatically to HA clips.
 
 This experimental reader incorporates the MIT-licensed native engine from [Tuya Recordings](https://github.com/Wheemer/tuya-recordings) and its modified Tuya IPC P2P SDK. [License notices](../custom_components/tuya_intercom/sd_native/NOTICE.md) ship with Tuya Intercom. No second integration is required. Device support varies. A successful QR sign-in and SD status alone do not establish playback support. Some cameras allow one session at a time. If a read fails, close other viewers and try a short clip visible in Tuya Smart. Video codec support depends on the browser.
 

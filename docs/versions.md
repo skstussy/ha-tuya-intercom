@@ -60,6 +60,10 @@ Record up to one minute to Home Assistant and play or download private clips. Op
 
 Talk acknowledges the matching incoming call across connected HA dashboards. [Call diagnostics](intercom-card.md#call-diagnostics) lets administrators compare HA events with optional Tuya app signals. Native call control remains unverified.
 
+## 0.5.2
+
+**Find days** reads the SD calendar independently of the daily recording list. Manual SD requests use the native library’s foreground retry behavior. The card provides separate error messages for setup, connection, index and media failures.
+
 ### Test coverage
 
 | Check | Evidence |

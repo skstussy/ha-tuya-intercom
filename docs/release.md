@@ -1,9 +1,7 @@
-# Tuya Intercom 0.5.1
+# Tuya Intercom 0.5.2
 
-When someone answers an incoming call with **Talk** and the microphone goes live, other connected HA dashboards clear the matching banner and show **Answered in HA**. Opening video or tapping **Listen** leaves the other alerts alone.
+Open **Recordings → SD card → Find days** to ask the camera which days have recordings in the selected month. Select a date and use **Load day** to read its timeline. Either request can be used independently.
 
-Administrators can open **Call diagnostics** to watch for doorbell events for two minutes. **Watch HA + Tuya** optionally uses the existing SD account link. It sends no answer, reject or hang-up commands. Jarvis keeps its existing settings. Tuya Smart may continue ringing and the physical call may remain active after closing HA.
+Manual reads now use the playback library’s bounded retry behavior. The card distinguishes an incompatible camera, busy session, missing response, failed direct network path and unreadable timeline when the camera or library provides enough information. Compatibility still depends on the doorbell.
 
-The SD reader now distinguishes recognized login, camera connection, unsupported protocol and timeline errors. Device compatibility still needs verification.
-
-Update, restart Home Assistant and refresh each dashboard. Your existing card and SD link stay in place. [Call diagnostics guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.1/docs/intercom-card.md#call-diagnostics)
+Update, restart Home Assistant and refresh the dashboard. Keep your existing SD account link. [Recording and playback guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.2/docs/intercom-card.md#recordings)

@@ -25,7 +25,33 @@
     sd_setup: "SD setup is incomplete. Reconfigure the account link.",
     sd_import: "HA could not load an SD playback dependency.",
     sd_protocol: "This camera uses a different playback protocol. The reader supports Tuya P2P type 4.",
-    sd_transport: "The direct camera connection failed. Close other viewers and retry.",
+    sd_transport: "The native SD reader stopped. The cause is unknown.",
+    sd_security: "This camera uses an unsupported playback security level.",
+    sd_cloud: "Tuya requires a server-managed session. This reader only supports direct playback.",
+    sd_inventory: "Missing camera messaging version. Refresh the SD link through Reconfigure.",
+    sd_camera_busy: "The camera reported busy. Close other viewers and retry.",
+    sd_refused: "The camera refused or ended the SD session.",
+    sd_lan: "The camera's local signaling connection failed.",
+    sd_offer: "Could not send the playback request through Tuya messaging.",
+    sd_bootstrap: "Tuya could not establish the initial playback session.",
+    sd_status_route: "No supported route to request SD status from this camera.",
+    sd_not_ready: "The camera reported that its SD card is not ready for playback.",
+    sd_status: "The reader could not verify SD readiness with the camera.",
+    sd_wake: "Camera wake failed or is cooling down. Wait before retrying.",
+    sd_no_answer: "The camera did not answer the playback connection request in time.",
+    sd_answer: "The reader could not interpret the camera's connection response.",
+    sd_rejected: "The camera rejected a recording command.",
+    sd_month_reply: "The camera replied with an unsupported calendar format. Try Load day.",
+    sd_day_reply: "The camera replied with an unsupported daily index. Try Find days.",
+    sd_paged_reply: "The camera returned an incompatible paged index. Try Find days.",
+    sd_delivery: "The direct data channel stopped delivering packets.",
+    sd_cleanup: "The previous camera session did not close cleanly. Wait before retrying.",
+    sd_play_timeout: "The camera did not acknowledge the playback request.",
+    sd_gather: "HA could not prepare the local network paths for SD playback.",
+    sd_handshake: "The SD handshake stopped while waiting for the camera.",
+    sd_path: "No direct network path was established. Check connectivity between HA and the doorbell.",
+    sd_control: "The direct connection opened but camera control could not start.",
+    sd_media: "The reader could not process the recording media.",
     sd_session: "The camera playback session could not start.",
     sd_catalog: "The camera returned an invalid recording index.",
     sd_catalog_timeout: "The camera did not return the recording index in time.",
@@ -1306,6 +1332,8 @@
               </div>
               <div id="sdTools" hidden>
                 <div class="pair"><input type="date" aria-label="SD recording date" id="sdDay"><button id="sdBrowse">Load day</button></div>
+                <div class="pair"><button id="sdMonth" title="List dates with recordings in the selected month">Find days</button>
+                  <select id="sdDates" hidden aria-label="Days with SD recordings"></select></div>
                 <div id="sdTimeline" hidden aria-label="Recorded times over 24 hours"></div>
                 <select id="sdList" hidden aria-label="SD recording"></select>
                 <input id="sdSeek" hidden type="range" min="0" step="1" aria-label="Start time within recording">
@@ -1403,6 +1431,12 @@
       el("videos").ontoggle = () => { if (!el("videos").open) this.dropVideo(); };
       el("clipList").onchange = () => this.dropVideo();
       el("sdBrowse").onclick = () => this.browseDay();
+      el("sdMonth").onclick = () => this.browseMonth();
+      el("sdDates").onchange = () => {
+        if (!el("sdDates").value) return;
+        el("sdDay").value = el("sdDates").value;
+        this.videoTab(true);
+      };
       el("sdDay").onchange = () => this.videoTab(true);
       el("sdList").onchange = () => this.selectTime(true);
       el("sdSeek").oninput = () => this.selectTime(false);
@@ -1814,9 +1848,37 @@
       const now = new Date();
       el("sdDay").max = new Date(now - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
       if (!el("sdDay").value) el("sdDay").value = el("sdDay").max;
-      el("videoInfo").textContent = sd ? this.data.sd_linked ? "Choose a date to read the SD card." :
+      const dates = el("sdDates");
+      if (!sd || !this.data.sd_linked || dates.dataset.month !== el("sdDay").value.slice(0,7)) {
+        dates.replaceChildren();
+        dates.hidden = true;
+      } else dates.value = el("sdDay").value;
+      el("videoInfo").textContent = sd ? this.data.sd_linked ? "Load a date or find recorded days in its month." :
         "Open Settings → Devices & services → Tuya Intercom → ⋮ → Reconfigure to link SD playback." :
         this.data.clips.length ? "Private HA clips · Administrators only" : "Tap Record in live view to save up to 60 seconds.";
+    }
+
+    async browseMonth() {
+      const el = this.$, input = el("sdDay"), dates = el("sdDates");
+      if (!input.value || !input.checkValidity() || el("sdMonth").disabled) return;
+      this.videoTab(true);
+      const token = this.movieToken, month = input.value.slice(0,7);
+      el("sdMonth").disabled = el("sdBrowse").disabled = true;
+      el("videoInfo").textContent = "Checking recorded days for " + month + "…";
+      dates.hidden = true;
+      dates.replaceChildren();
+      try {
+        const {days} = await command(this.camera,"sd",{month});
+        if (token !== this.movieToken) return;
+        el("videoInfo").textContent = days.length ? "Choose a recorded date, then Load day." : "No recorded days reported for " + month + ".";
+        if (!days.length) return;
+        dates.dataset.month = month;
+        dates.replaceChildren(new Option("Recorded dates",""), ...days.map(day=>new Option(day,day)));
+        if (days.includes(input.value)) dates.value = input.value;
+        dates.hidden = false;
+      } catch (error) {
+        if (token === this.movieToken) el("videoInfo").textContent = sdFailure(error);
+      } finally { el("sdMonth").disabled = el("sdBrowse").disabled = false; }
     }
 
     async browseDay() {
@@ -1824,7 +1886,7 @@
       if (!el("sdDay").value || !el("sdDay").checkValidity()) return;
       this.videoTab(true);
       const token = this.movieToken;
-      el("sdBrowse").disabled = true;
+      el("sdMonth").disabled = el("sdBrowse").disabled = true;
       el("videoInfo").textContent = "Reading SD timeline…";
       try {
         const {rows} = await command(this.camera,"sd",{day:el("sdDay").value});
@@ -1845,7 +1907,7 @@
         this.selectTime(true);
       } catch (error) {
         if (token === this.movieToken) el("videoInfo").textContent = sdFailure(error);
-      } finally { el("sdBrowse").disabled = false; }
+      } finally { el("sdMonth").disabled = el("sdBrowse").disabled = false; }
     }
 
     selectTime(reset) {
@@ -1920,6 +1982,8 @@
           : "To include Tuya app signals, link SD access through Reconfigure.";
         el("videos").hidden = !data.admin || !Array.isArray(data.clips);
         if (el("videos").hidden) {
+          el("sdDates").replaceChildren();
+          el("sdDates").hidden = true;
           this.videoKey = null;
           this.sdMode = false;
           this.dropVideo();

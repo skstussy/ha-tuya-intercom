@@ -18,6 +18,63 @@ REGIONS = {
 }
 
 
+# The bundled reader uses one exception type both before and after connection.
+# Never send an exception string, traceback, device identifier or SDK note to HA.
+SD_REASONS = {
+    "Native security level is unsupported": "sd_security",
+    "Native token selects a server-managed": "sd_cloud",
+    "Camera MQTT protocol version is unknown": "sd_inventory",
+    "Camera refused native session (close_reason=12)": "sd_camera_busy",
+    "Camera refused native session": "sd_refused",
+    "Camera did not complete local P2P": "sd_lan",
+    "Native MQTT offer": "sd_offer",
+    "Native MQTT signaling stopped": "sd_mqtt",
+    "Native LAN signaling stopped": "sd_lan",
+    "Native initial HTTP": "sd_bootstrap",
+    "Native HTTP offer": "sd_bootstrap",
+    "Camera SD status query route": "sd_status_route",
+    "Camera SD status prevents": "sd_not_ready",
+    "Camera SD status": "sd_status",
+    "Camera did not report SD status": "sd_status",
+    "Camera wake": "sd_wake",
+    "Timed out waiting for a usable native": "sd_no_answer",
+    "Invalid native IMM answer": "sd_answer",
+    "Camera rejected command": "sd_rejected",
+    "Camera rejected the playback catalog": "sd_rejected",
+    "Camera returned an invalid recording month": "sd_month_reply",
+    "Camera returned an invalid catalog": "sd_day_reply",
+    "Camera returned an invalid paged catalog": "sd_paged_reply",
+    "Paged catalog": "sd_paged_reply",
+    "Native LAN delivery failed": "sd_delivery",
+    "Native transport cleanup": "sd_cleanup",
+    "Previous native transport": "sd_cleanup",
+    "Native camera operation exceeded": "sd_timeout",
+    "Native playback currently supports P2P type 4": "sd_protocol",
+    "Native relay playback currently supports P2P type 4": "sd_protocol",
+    "Native catalog timed out": "sd_catalog_timeout",
+    "Camera did not acknowledge playback": "sd_play_timeout",
+}
+
+PHASES = {
+    "select_transport": "sd_session",
+    "http_prepare": "sd_bootstrap",
+    "http_offer": "sd_bootstrap",
+    "lan_connect": "sd_lan",
+    "lan_offer": "sd_lan",
+    "mqtt_subscribe": "sd_mqtt",
+    "mqtt_offer": "sd_offer",
+    "connector_wake": "sd_wake",
+    "mqtt_wake": "sd_wake",
+    "mqtt_sd_status": "sd_status",
+    "http_sd_status": "sd_status",
+    "lan_sd_status": "sd_status",
+    "ice_gather": "sd_gather",
+    "wait_connection": "sd_handshake",
+    "ice_nomination": "sd_path",
+    "native_control": "sd_control",
+}
+
+
 def failure_code(error):
     """Return a fixed category only. SDK exception text can contain secrets."""
     stages = {
@@ -30,6 +87,10 @@ def failure_code(error):
         "NativeGatewayProtocolError": "sd_gateway",
         "NativeCameraConfigError": "sd_config",
         "NativeSessionError": "sd_config",
+        "NativeSimpleError": "sd_catalog",
+        "NativeMuxError": "sd_format",
+        "NativePlaybackError": "sd_media",
+        "NativeMediaCryptoError": "sd_media",
         "NativeBackendSetupError": "sd_setup",
         "NativeRelayRuntimeError": "sd_transport",
         "NativeRelayPlaybackError": "sd_transport",
@@ -43,15 +104,20 @@ def failure_code(error):
             break
         if isinstance(error, ImportError):
             return "sd_import"
-        if isinstance(error, TimeoutError):
-            return "sd_timeout"
         if isinstance(error, subprocess.SubprocessError):
             return "sd_format"
-        if type(error).__name__ == "NativeRelayRuntimeError":
-            if str(error).startswith("Native playback currently supports P2P type 4"):
-                return "sd_protocol"
-            if "catalog timed out" in str(error):
-                return "sd_catalog_timeout"
+        if type(error).__name__ in (
+            "NativeRelayRuntimeError",
+            "NativeRelayPlaybackError",
+        ):
+            message = str(error)
+            for prefix, code in SD_REASONS.items():
+                if message.startswith(prefix):
+                    return code
+        if phase := PHASES.get(getattr(error, "sd_phase", None)):
+            return phase
+        if isinstance(error, TimeoutError):
+            return "sd_timeout"
         stage = stages.get(type(error).__name__, stage)
         if stage in ("sd_login", "sd_offline"):
             return stage
@@ -128,6 +194,19 @@ async def finish(hass, auth, gateway, device, options):
         }
     finally:
         await hass.async_add_executor_job(gateway.session.close)
+
+
+def recording_days(backend, device, month, cancel):
+    """Ask for dates only. Do not infer an empty timeline from a failed read."""
+    dates = backend.recording_days_for_month(
+        device, month.replace(day=1), cancel_event=cancel
+    )
+    if not isinstance(dates, list) or any(
+        type(d) is not date or (d.year, d.month) != (month.year, month.month)
+        for d in dates
+    ):
+        raise ValueError
+    return sorted({d.isoformat() for d in dates})
 
 
 def browse(backend, device, day, cancel):
@@ -218,11 +297,18 @@ def request(data, device, operation, args, cancel):
         or data["region"] not in REGIONS
     ):
         raise ValueError
+    from .sd_native.lib.commands import manual_catalog_refresh, on_demand_offer_retries
     from .sd_native.lib.native_setup import build_recordings_backend
 
     backend = build_recordings_backend(data)
     try:
-        return operation(backend, device, *args, cancel)
+        scope = (
+            manual_catalog_refresh
+            if operation in (recording_days, browse)
+            else on_demand_offer_retries
+        )
+        with scope():
+            return operation(backend, device, *args, cancel)
     finally:
         close = getattr(backend, "close", None)
         if close:
