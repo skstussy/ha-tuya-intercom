@@ -154,7 +154,7 @@
       this.dialog.showModal();
       this.load();
       routeFor(camera).then(route => {
-        this.route = route;
+        this.route = Object.freeze({ ...route });
         this.controls();
       }).catch(() => { this.note.textContent = "Talk discovery failed. Reopen to retry."; });
     }
