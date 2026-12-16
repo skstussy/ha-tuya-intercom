@@ -64,6 +64,10 @@ Talk acknowledges the matching incoming call across connected HA dashboards. [Ca
 
 **Find days** reads the SD calendar independently of the daily recording list. Manual SD requests use the native library’s foreground retry behavior. The card provides separate error messages for setup, connection, index and media failures.
 
+## 0.5.3
+
+A linked camera missing its messaging version gets a device detail lookup when an administrator requests the SD catalog. The reader verifies the local key and uses only the paired camera’s settings.
+
 ### Test coverage
 
 | Check | Evidence |

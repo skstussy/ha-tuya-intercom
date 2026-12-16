@@ -240,6 +240,7 @@ class NativeAppGatewayClient:
 
     def device_connection_inventory_data(
         self, saved: Any, *, refresh_protocols: bool = False,
+        target_device: str | None = None,
     ) -> tuple[dict[str, str], dict[str, str], list[dict[str, Any]]]:
         """Capture the APK-native account inventory at setup or reauthorization."""
         app_session = _saved_session(saved)
@@ -276,6 +277,8 @@ class NativeAppGatewayClient:
                 ):
                     continue
                 dev_id = dev_id.strip()
+                if target_device is not None and dev_id != target_device:
+                    continue
                 found[dev_id] = local_key.strip()
                 protocol_version = _device_mqtt_protocol_version(device)
                 if protocol_version is not None:
@@ -312,7 +315,7 @@ class NativeAppGatewayClient:
                     if route := _sd_status_lan_error_route(device):
                         row["sdStatusLanErrorRoute"] = route
                 inventory.append(row)
-                if is_camera_inventory_record(row["category"], row["name"], product_id):
+                if dev_id == target_device or is_camera_inventory_record(row["category"], row["name"], product_id):
                     if event_ids := _playback_event_ids(device):
                         if event_ids not in playback_event_maps:
                             try:

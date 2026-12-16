@@ -91,6 +91,8 @@ def failure_code(error):
         "NativeMuxError": "sd_format",
         "NativePlaybackError": "sd_media",
         "NativeMediaCryptoError": "sd_media",
+        "InventoryMismatch": "sd_mismatch",
+        "UnsupportedVersion": "sd_version",
         "NativeBackendSetupError": "sd_setup",
         "NativeRelayRuntimeError": "sd_transport",
         "NativeRelayPlaybackError": "sd_transport",
@@ -161,39 +163,91 @@ async def begin(hass, options):
         raise
 
 
+class InventoryMismatch(ValueError):
+    """The account no longer returns the same paired device and key."""
+
+
+class UnsupportedVersion(ValueError):
+    """Do not replace a camera's explicit version with an incompatible one."""
+
+
 async def finish(hass, auth, gateway, device, options):
     try:
         session = asdict(await auth.finish())
-        keys, versions, devices = await hass.async_add_executor_job(
-            gateway.device_connection_inventory_data, session
+        return await hass.async_add_executor_job(
+            camera_inventory, gateway, session, device, options
         )
-        row = next((d for d in devices if d.get("devId") == device), None)
-        if not row or not keys.get(device):
-            return None
-        return {
-            "region": options["region"],
-            "app_profile": options["app_profile"],
-            "native_app_session": session,
-            "device_local_keys": {device: keys[device]},
-            "device_protocol_versions": {device: versions[device]}
-            if device in versions
-            else {},
-            "device_wake_capabilities": {
-                device: {
-                    "capability": row.get("wakeCapability", "unknown"),
-                    "direct": row.get("wakeDirect") is True,
-                    "lan_signaling_capable": row.get("lanSignalingCapable") is True,
-                    "sd_low_power": row.get("sdLowPowerWake"),
-                    "sd_status_mqtt_capable": row.get("sdStatusMqttCapable") is True,
-                    "sd_status_lan_error_route": row.get("sdStatusLanErrorRoute", ""),
-                    "sd_status_mqtt_dp": row.get("sdStatusMqttDp", ""),
-                    "sd_status_http_dp": row.get("sdStatusHttpDp", ""),
-                    "sd_status_lan_dp": row.get("sdStatusLanDp", ""),
-                }
-            },
-        }
     finally:
         await hass.async_add_executor_job(gateway.session.close)
+
+
+def camera_inventory(gateway, session, device, options):
+    keys, versions, devices = gateway.device_connection_inventory_data(
+        session, refresh_protocols=True, target_device=device
+    )
+    row = next((d for d in devices if d.get("devId") == device), None)
+    if not row or not keys.get(device):
+        return None
+    return {
+        "region": options["region"],
+        "app_profile": options["app_profile"],
+        "native_app_session": session,
+        "device_local_keys": {device: keys[device]},
+        "device_protocol_versions": {device: versions[device]}
+        if device in versions
+        else {},
+        "device_wake_capabilities": {
+            device: {
+                "capability": row.get("wakeCapability", "unknown"),
+                "direct": row.get("wakeDirect") is True,
+                "lan_signaling_capable": row.get("lanSignalingCapable") is True,
+                "sd_low_power": row.get("sdLowPowerWake"),
+                "sd_status_mqtt_capable": row.get("sdStatusMqttCapable") is True,
+                "sd_status_lan_error_route": row.get("sdStatusLanErrorRoute", ""),
+                "sd_status_mqtt_dp": row.get("sdStatusMqttDp", ""),
+                "sd_status_http_dp": row.get("sdStatusHttpDp", ""),
+                "sd_status_lan_dp": row.get("sdStatusLanDp", ""),
+            }
+        },
+    }
+
+
+def recover_inventory(data, device):
+    """Reuse the authorized app identity and require the same local key."""
+    session = data["native_app_session"]
+    gateway = gateway_for(data)
+    try:
+        gateway.device_fingerprint = session["device_fingerprint"]
+        fresh = camera_inventory(gateway, session, device, data)
+    finally:
+        gateway.session.close()
+    if (
+        not fresh
+        or fresh["device_local_keys"][device] != data["device_local_keys"][device]
+    ):
+        raise InventoryMismatch
+    return fresh
+
+
+def playback_data(data, device, operation):
+    """Discover messaging framing without substituting a Wi-Fi firmware version."""
+    from .sd_native.vendor.tuya_ipc_p2p_sdk.signaling.envelope import (
+        SUPPORTED_PROTOCOL_VERSIONS,
+    )
+
+    version = data.get("device_protocol_versions", {}).get(device)
+    if not version:
+        data = recover_inventory(data, device)
+        version = data["device_protocol_versions"].get(device)
+    if version and version not in SUPPORTED_PROTOCOL_VERSIONS:
+        raise UnsupportedVersion
+    if version:
+        return data, "reported"
+    # Use the reader's default for one user-requested index query only.
+    # Never probe a list of versions or use an untested fallback for media.
+    if operation not in (browse, recording_days):
+        raise UnsupportedVersion
+    return {**data, "device_protocol_versions": {device: "2.2"}}, "compatibility"
 
 
 def recording_days(backend, device, month, cancel):
@@ -300,6 +354,9 @@ def request(data, device, operation, args, cancel):
     from .sd_native.lib.commands import manual_catalog_refresh, on_demand_offer_retries
     from .sd_native.lib.native_setup import build_recordings_backend
 
+    data, source = playback_data(data, device, operation)
+    if cancel.is_set():
+        raise ValueError
     backend = build_recordings_backend(data)
     try:
         scope = (
@@ -308,7 +365,8 @@ def request(data, device, operation, args, cancel):
             else on_demand_offer_retries
         )
         with scope():
-            return operation(backend, device, *args, cancel)
+            result = operation(backend, device, *args, cancel)
+        return result, data, source
     finally:
         close = getattr(backend, "close", None)
         if close:

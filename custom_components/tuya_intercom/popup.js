@@ -28,7 +28,9 @@
     sd_transport: "The native SD reader stopped. The cause is unknown.",
     sd_security: "This camera uses an unsupported playback security level.",
     sd_cloud: "Tuya requires a server-managed session. This reader only supports direct playback.",
-    sd_inventory: "Missing camera messaging version. Refresh the SD link through Reconfigure.",
+    sd_inventory: "Tuya did not supply a messaging version for this camera.",
+    sd_mismatch: "Could not verify the paired camera and key. Reconfigure the SD link.",
+    sd_version: "The reader does not support this camera's messaging version.",
     sd_camera_busy: "The camera reported busy. Close other viewers and retry.",
     sd_refused: "The camera refused or ended the SD session.",
     sd_lan: "The camera's local signaling connection failed.",
@@ -1868,9 +1870,10 @@
       dates.hidden = true;
       dates.replaceChildren();
       try {
-        const {days} = await command(this.camera,"sd",{month});
+        const {days,source} = await command(this.camera,"sd",{month});
         if (token !== this.movieToken) return;
         el("videoInfo").textContent = days.length ? "Choose a recorded date, then Load day." : "No recorded days reported for " + month + ".";
+        if (source === "compatibility") el("videoInfo").textContent += " · Compatibility mode";
         if (!days.length) return;
         dates.dataset.month = month;
         dates.replaceChildren(new Option("Recorded dates",""), ...days.map(day=>new Option(day,day)));
@@ -1889,10 +1892,11 @@
       el("sdMonth").disabled = el("sdBrowse").disabled = true;
       el("videoInfo").textContent = "Reading SD timeline…";
       try {
-        const {rows} = await command(this.camera,"sd",{day:el("sdDay").value});
+        const {rows,source} = await command(this.camera,"sd",{day:el("sdDay").value});
         if (token !== this.movieToken) return;
         this.rows = rows;
         el("videoInfo").textContent = rows.length ? rows.length + " recordings · midnight to midnight" : "No recordings for this day.";
+        if (source === "compatibility") el("videoInfo").textContent += " · Compatibility mode";
         if (!rows.length) return;
         const stamp = t => new Date(t*1000).toLocaleTimeString();
         const midnight = new Date(el("sdDay").value+"T00:00:00").getTime()/1000;

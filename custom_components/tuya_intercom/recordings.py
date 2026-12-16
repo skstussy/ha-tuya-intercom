@@ -126,6 +126,8 @@ class Recordings:
         self.status = ""
         self.audio = bytearray()
         self.sd_rows = {}
+        self.sd_cache = None
+        self.sd_source = None
         self.sd_preview = None
         self.sd_pending = self.expiry = None
         self.cancel = threading.Event()
@@ -244,7 +246,7 @@ class Recordings:
         self.cancel = threading.Event()
         pending = self.sd_pending = self.hass.async_add_executor_job(
             sd_access.request,
-            self.door.entry.data.get("sd"),
+            self.sd_cache or self.door.entry.data.get("sd"),
             device,
             operation,
             args,
@@ -252,7 +254,7 @@ class Recordings:
         )
         try:
             async with asyncio.timeout(90):
-                result = await asyncio.shield(pending)
+                result, data, source = await asyncio.shield(pending)
         finally:
             self.cancel.set()
 
@@ -264,11 +266,15 @@ class Recordings:
             pending.add_done_callback(settled)
         if self.closed or device != self.door.device_id:
             raise ValueError
+        # Keep the working settings in this instance only after a valid result.
+        if self.sd_cache is None:
+            self.sd_cache = data
+            self.sd_source = source
         if month:
-            return {"days": result}
+            return {"days": result, "source": self.sd_source}
         if day:
             self.sd_rows = result
-            return {"rows": sorted(result.keys())}
+            return {"rows": sorted(result.keys()), "source": self.sd_source}
         token = secrets.token_hex(16)
         self.sd_preview = (owner, token, result)
         self.expiry = asyncio.get_running_loop().call_later(120, self.clear_preview)

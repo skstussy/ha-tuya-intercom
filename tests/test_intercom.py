@@ -219,6 +219,92 @@ class CallCheckTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RecordingTests(unittest.IsolatedAsyncioTestCase):
+    def test_sd_refresh_reads_detail_for_paired_camera_only(self):
+        with patch.dict(sys.modules, stub):
+            from intercom.sd_native.lib.native_gateway import NativeAppGatewayClient
+
+            saved = dict.fromkeys(
+                (
+                    "sid",
+                    "ecode",
+                    "uid",
+                    "partner_identity",
+                    "mobile_mqtts_url",
+                    "device_fingerprint",
+                ),
+                "fixture",
+            )
+            calls = []
+
+            def api(self, name, version, body, session, params=None):
+                calls.append((name, body))
+                return {
+                    "tuya.m.location.list": [{"gid": 1}],
+                    "tuya.m.my.group.device.list": [
+                        {"devId": "other", "category": "sp", "localKey": "other-key"},
+                        {
+                            "devId": "front",
+                            "category": "sp",
+                            "localKey": "first",
+                            "moduleMap": {"wifi": {"pv": "3.4"}},
+                        },
+                    ],
+                    "thing.m.device.get": {
+                        "devId": "front",
+                        "communication": {
+                            "communicationModes": [{"type": 1, "pv": "2.3"}]
+                        },
+                    },
+                }[name]
+
+            data = {
+                "region": "eu",
+                "app_profile": "tuya_smart",
+                "native_app_session": saved,
+                "device_local_keys": {"front": "first"},
+            }
+            with patch.object(NativeAppGatewayClient, "call", api):
+                fresh = sd_access.recover_inventory(data, "front")
+                self.assertEqual(fresh["device_protocol_versions"], {"front": "2.3"})
+                self.assertNotIn("other", str(fresh))
+                self.assertEqual(calls[-1], ("thing.m.device.get", {"devId": "front"}))
+                self.assertEqual(len(calls), 3)
+                data["device_local_keys"]["front"] = "changed"
+                with self.assertRaises(sd_access.InventoryMismatch):
+                    sd_access.recover_inventory(data, "front")
+
+    def test_sd_framing_fallback_is_metadata_only(self):
+        name = "intercom.sd_native.vendor.tuya_ipc_p2p_sdk.signaling.envelope"
+        data = {"device_protocol_versions": {}}
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    **stub,
+                    name: module(name, SUPPORTED_PROTOCOL_VERSIONS={"2.2", "2.3"}),
+                },
+            ),
+            patch.object(sd_access, "recover_inventory", return_value=data) as refresh,
+        ):
+            result, source = sd_access.playback_data(
+                data, "front", sd_access.recording_days
+            )
+            self.assertEqual(source, "compatibility")
+            self.assertEqual(result["device_protocol_versions"], {"front": "2.2"})
+            self.assertEqual(data["device_protocol_versions"], {})
+            with self.assertRaises(sd_access.UnsupportedVersion):
+                sd_access.playback_data(data, "front", sd_access.excerpt)
+            refresh.reset_mock()
+            data["device_protocol_versions"]["front"] = "2.3"
+            self.assertEqual(
+                sd_access.playback_data(data, "front", sd_access.browse),
+                (data, "reported"),
+            )
+            data["device_protocol_versions"]["front"] = "3.4"
+            with self.assertRaises(sd_access.UnsupportedVersion):
+                sd_access.playback_data(data, "front", sd_access.browse)
+            refresh.assert_not_called()
+
     def test_sd_stage_and_reply_are_distinct(self):
         native = type("NativeRelayPlaybackError", (RuntimeError,), {})
         cases = {

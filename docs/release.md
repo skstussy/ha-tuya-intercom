@@ -1,7 +1,7 @@
-# Tuya Intercom 0.5.2
+# Tuya Intercom 0.5.3
 
-Open **Recordings → SD card → Find days** to ask the camera which days have recordings in the selected month. Select a date and use **Load day** to read its timeline. Either request can be used independently.
+If **Find days** and **Load day** previously stopped with a missing camera messaging version, keep your SD link. After restarting Home Assistant, refresh your dashboard, close other viewers and try **Recordings → SD card → Find days**.
 
-Manual reads now use the playback library’s bounded retry behavior. The card distinguishes an incompatible camera, busy session, missing response, failed direct network path and unreadable timeline when the camera or library provides enough information. Compatibility still depends on the doorbell.
+The reader can use the existing Tuya session to request detailed settings for the paired doorbell. It verifies the camera and saved key. If Tuya still omits the messaging version, a manual index request can try the library’s default 2.2 format. A successful index response is required before using that fallback for video. Recovered settings stay in memory until the integration reloads.
 
-Update, restart Home Assistant and refresh the dashboard. Keep your existing SD account link. [Recording and playback guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.2/docs/intercom-card.md#recordings)
+This repair addresses the missing version. Playback still depends on camera and SD card support. [Recording and playback guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.3/docs/intercom-card.md#recordings)
