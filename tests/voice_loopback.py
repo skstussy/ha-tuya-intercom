@@ -1,6 +1,7 @@
 """Synthetic doorbell for verifying backend WebRTC without any audio devices."""
 
 import asyncio
+import itertools
 import math
 import struct
 from contextlib import asynccontextmanager
@@ -47,10 +48,6 @@ class Bridge:
 async def main():
     door = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     bridge = Bridge(door)
-    tone = b"".join(
-        struct.pack("<h", int(9500 * math.sin(i * 2 * math.pi * 440 / 8000)))
-        for i in range(4000)
-    )
     try:
         async with (
             asyncio.timeout(20),
@@ -60,13 +57,26 @@ async def main():
             receiver = asyncio.create_task(peer.receive(lambda pcm: returned.set()))
             try:
                 await returned.wait()
-                for _ in range(2):
+                for hz in (440, 880):
+                    tone = b"".join(
+                        struct.pack(
+                            "<h", int(9500 * math.sin(i * 2 * math.pi * hz / 8000))
+                        )
+                        for i in range(4000)
+                    )
                     await peer.play(tone, asyncio.Event())
                     while True:
                         frame = await bridge.incoming.recv()
                         assert frame.sample_rate == 8000
                         pcm = bytes(frame.planes[0])[: frame.samples * 2]
-                        if max(abs(v) for (v,) in struct.iter_unpack("<h", pcm)) > 6000:
+                        samples = [v for (v,) in struct.iter_unpack("<h", pcm)]
+                        crossings = sum(
+                            (a < 0) != (b < 0) for a, b in itertools.pairwise(samples)
+                        )
+                        if (
+                            max(samples) > 6000
+                            and abs(crossings - 2 * hz * frame.samples / 8000) < 2
+                        ):
                             break
                 assert bridge.offers == 1
                 stop = asyncio.Event()

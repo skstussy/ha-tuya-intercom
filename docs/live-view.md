@@ -71,6 +71,8 @@ For administrators who linked the doorbell through the SD setup, the player auto
 
 You can also choose **Direct audio** manually. This opens a second, experimental Tuya type 4 camera preview through the linked account for up to two minutes. It can use Tuya signaling or relay services and may compete with video on cameras that limit simultaneous sessions. Video from that extra connection is discarded. The existing HA video and microphone route remain in use. The test does not start recording. A manually running HA clip can include the received sound.
 
+If an established camera connection drops or stops supplying audio for six seconds, Home Assistant closes it and tries once to reconnect within the original two-minute limit. The card distinguishes a disconnect, timeout, decoder error and normal expiry. Startup failures and deliberate stops do not trigger this retry.
+
 1. Start **Live view**, tap **Listen** and wait for audio. If the switch does not happen, tap **Direct audio**. Wait for the status under the video. A successful SD read alone does not prove live audio support.
 2. With the phone away from the doorbell, ask someone outside to speak. Use headphones to reduce feedback. Tap **Talk** and verify both directions. **Mute mic** keeps the WebRTC connection open for listening while suppressing the microphone. **Resume mic** turns it back on. Use **Stop talking** to release the microphone completely.
 3. **Stop direct audio**, **Mute sound**, leaving the view or **End call** releases the extra session. SD browsing and the Tuya diagnostic feed share its connection and cannot run alongside it.

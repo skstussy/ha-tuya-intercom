@@ -168,7 +168,7 @@ class DoorSpeaker(MediaPlayerEntity):
         failure = "Unable to prepare the local speaker clip"
         try:
             pcm = await self.load(media_id)
-            if not kwargs.get("via_talk") and not kwargs.get("active_conversation"):
+            if not kwargs.get("via_talk"):
                 pcm = speaker_pcm(pcm)
             failure = "No verified go2rtc stream for this doorbell"
             target = await self.resolve()

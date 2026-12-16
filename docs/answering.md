@@ -5,14 +5,24 @@ This experimental service runs in Home Assistant even when dashboards are closed
 ## Before enabling
 
 1. Confirm a physical button press fires the Ring sensor and a walk-by does not. **Test call** never starts the service.
-2. Verify **Live view → Listen** and **Speaker → Test chime** with someone outside. Confirm the volume is audible. The service needs incoming go2rtc audio and a working speaker return path. A successful clip request alone cannot prove the visitor heard the notice.
+2. Verify **Live view → Listen** and **Talk**. The service needs working return audio and a speaker that visitors can hear. A successful transmission alone cannot prove anyone heard the notice.
 3. In **Settings → Voice assistants**, choose an English pipeline with two [Wyoming](https://www.home-assistant.io/integrations/wyoming/) engines running on hardware you trust. For example, use faster-whisper with a small English model and Piper with your preferred voice. See [HA local voice setup](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/). The card reads the selected pipeline’s voice and languages. It leaves the recognition model, conversation agent and home controls untouched. Verify the Wyoming hosts are local. A remote Wyoming server would receive speech.
-4. As an administrator open **Answering service**, choose the pipeline and use **Test voice at door** at a suitable volume. This plays a fixed sample without turning on answering or recording. Confirm it is audible outside.
+4. As an administrator open **Answering service**, choose the pipeline, close Live view and use **Test voice at door** at a suitable volume. This plays a fixed sample without turning on answering or recording. Confirm it is audible outside.
 5. Optionally enter delivery instructions safe for anyone at the door. These words can be spoken to any visitor. Never enter codes, personal details or schedules. Select **Enable**. The choice survives restarts. **Turn off** cancels the current conversation and leaves saved messages intact.
 
-### When Talk works but the voice test is silent
+## Test from indoors
 
-Try **Speak via WebRTC** on the open dashboard. Leave the message blank for a sample or enter a short announcement. This sends synthesized speech through the browser’s Talk connection without opening your microphone. Keep the screen in the foreground until it finishes. This manual test does not enable the service or take the call. Automatic replies still need the backend speaker. Keep answering off until **Test voice at door** is audible outside.
+1. Use one dashboard. Close other camera views, including Tuya Smart. Select **Live view → Listen** and wait for **Receiving sound**. Leave **Talk** off.
+2. On the same screen, expand **Intercom controls → Answering service**. Check the selected voice, then choose **Test voice at door**. Confirm only when it is appropriate to play a short sentence **outside**. This uses the speaker volume, independent of the phone's listening volume.
+3. Listen for the doorbell microphone to pick up the sentence. Echo cancellation can remove it, so a silent return is inconclusive. **Sent through Live view** means the player finished sending. **Stop sending**, **Talk** or **End call** interrupts the test.
+
+The test always uses the fixed sentence. For a custom announcement use **Speak via WebRTC**. Both share the current WebRTC Talk sender when Live view is open on the same dashboard. Neither requests your microphone or claims a ring. A player without a usable sender asks you to wait or close Live view. A different phone or tab cannot share this connection.
+
+## Automatic replies
+
+With Live view closed, **Test voice at door** checks Home Assistant’s own WebRTC sender. It sends a fixed sample without starting speech recognition. This is a separate check from the indoor test.
+
+For unanswered rings Home Assistant connects to the matched go2rtc stream and keeps one WebRTC connection for all prompts. It waits for incoming audio before greeting. If WebRTC provides no audio frames within four seconds, it tries the linked camera's [Direct audio](live-view.md#direct-audio) connection when available. SD playback, another Direct audio session or a native diagnostic check can prevent this. The service releases its connections on pickup, completion or failure. Keep the service off until you have verified both directions and the voice is audible at the door.
 
 ## What visitors can ask
 
@@ -33,4 +43,4 @@ Open **Answering service → Private voicemail**, select a timestamp, choose **L
 
 No visitor transcript is saved by this integration. The doorbell stream can still travel through Tuya. Speech providers, device recording and backups have independent retention settings. Only enable recording where permitted. The HA event `tuya_intercom_voicemail` includes the camera entity and Unix timestamp. It carries no recording or transcript.
 
-Check the status on the card after a trial. If the microphone, local pipeline, authenticated speaker clip or verified stream fails, fix that stage before relying on automatic answering. To take over, open **Incoming call** or **Live view** and choose **Talk**.
+Check the status on the card after a trial. If the microphone, local pipeline, WebRTC speaker or verified stream fails, fix that stage before relying on automatic answering. To take over, open **Incoming call** or **Live view** and choose **Talk**.

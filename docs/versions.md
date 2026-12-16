@@ -92,6 +92,10 @@ Listening can switch to Direct audio when WebRTC has no audio track or stops del
 
 SD playback adds a 10-second preview, elapsed time and progress based on video timestamps and transferred bytes. It identifies busy sessions and waits briefly for cleanup after a call. The dashboard accepts one SD request at a time and keeps the selected recording during the wait.
 
+## 0.6.0
+
+The dashboard reuses the current WebRTC sender for voice tests, announcements and WebRTC chimes. The answering service keeps a single WebRTC connection for its prompts and can use linked Direct audio for the visitor. Direct audio retries once after a dropout.
+
 ### Test coverage
 
 | Check | Evidence |
@@ -102,6 +106,6 @@ SD playback adds a 10-second preview, elapsed time and progress based on video t
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
 | Dashboard and permissions | Automated tests use simulated cameras and users. |
 | Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks simultaneous 440 Hz outgoing PCMU and 880 Hz incoming audio, mic mute, resume, two Talk sessions on one video connection and connection release. It also tests the volume slider, independent frequency bands and a simulated switch to 1250 Hz direct audio while speaking. It uses no physical doorbell. |
-| Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. A user confirmed outdoor sound through manual Direct audio on an 83225EPC. Automatic switching, simultaneous physical two-way audio and automated announcements still need verification. |
+| Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. A user confirmed outdoor sound through manual Direct audio on an 83225EPC. A user confirmed two-way audio without a video reset on 0.5.9. Automated announcements still need verification on a physical doorbell. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

@@ -107,6 +107,7 @@ class Attendant:
         self.target = None
         self.speaking = False
         self.peer = None
+        self.native_input = False
 
     async def setup(self):
         saved = await self.store.async_load() or {}
@@ -292,6 +293,7 @@ class Attendant:
         owner = asyncio.current_task()
         door.audio_task = owner
         door.direct_audio = True
+        self.native_input = True
 
         def allowed():
             return (
@@ -313,6 +315,7 @@ class Attendant:
             )
             raise ValueError
         finally:
+            self.native_input = False
             if door.audio_task is owner:
                 door.audio_task = None
                 door.direct_audio = False
@@ -325,7 +328,9 @@ class Attendant:
         quiet = heard = 0
         try:
             for _ in range(300 if message else 80):
-                async with asyncio.timeout(10):
+                # The native reader may need one fresh connection. The whole
+                # conversation is still bounded by run() and pickup interrupts it.
+                async with asyncio.timeout(45 if self.native_input else 10):
                     packet = await self.window.get()
                 data.extend(packet)
                 energy = sum(s * s for (s,) in struct.iter_unpack("<h", packet))

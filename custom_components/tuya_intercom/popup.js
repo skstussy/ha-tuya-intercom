@@ -865,15 +865,15 @@
           if (direct && !data.pcm && data.state !== "ended") {
             const failed = data.state === "failed";
             const step = ({
-              setup:"Loading the native reader",
-              config:"Checking the linked camera",
-              decoder:"Starting the audio decoder",
+              setup:failed ? "Native reader unavailable" : "Loading the native reader",
+              config:failed ? "Could not load the linked camera" : "Checking the linked camera",
+              decoder:failed ? "Audio decoder unavailable" : "Starting the audio decoder",
               session:failed ? "Camera connection failed" : "Connecting to the camera",
               reconnecting:data.reason === "stalled" ? "Audio timed out · Reconnecting…" : "Camera disconnected · Reconnecting…",
               disconnected:"Camera disconnected",
               stalled:"Camera connected · Audio packets timed out",
               connection_timeout:"Camera connection timed out",
-              preview:"Starting the native preview",
+              preview:failed ? "Could not start the native preview" : "Starting the native preview",
               waiting:failed ? "Camera connected but sent no audio packets" : "Camera connected · Waiting for audio",
               packets:"Camera sent packets without usable audio",
               decode:failed ? "Unable to decode camera audio" : "Decoding the camera audio"
@@ -891,7 +891,7 @@
             watchdog(direct ? 37000 : 25000);
             return;
           }
-          if (ctx.state !== "running") return finish("Audio interrupted. Tap Try Tuya audio again.");
+          if (ctx.state !== "running") return finish(direct ? "Audio interrupted. Tap Direct audio again." : "Audio interrupted. Tap Try Tuya audio again.");
           watchdog(10000);
           const bytes = Uint8Array.from(atob(data.pcm), c => c.charCodeAt(0));
           const pcm = new DataView(bytes.buffer);
@@ -1787,6 +1787,8 @@
       el("voiceTest").onclick = () => {
         if (this.cast) return this.cast.abort();
         if (window.confirm("Play a short voice test at the door using the current speaker volume?")) {
+          el("answerError").textContent = "";
+          el("castState").textContent = "";
           if (active?.camera === this.camera) return this.speak(false, true);
           this.fetch("test_voice", {pipeline:el("pipeline").value});
         }
@@ -2392,7 +2394,7 @@
           el("pickupStatus").textContent = "Checking…";
         if (action === "test_voice") {
           el("voiceTest").disabled = true;
-          el("answerInfo").textContent = "Sending voice test…";
+          el("castState").textContent = "Sending from Home Assistant…";
         }
         for (const id of ["snapshot","capture","clear"]) el(id).disabled = true;
         if (action === "snapshot") el("photosInfo").textContent = "Taking photo…";
@@ -2460,7 +2462,7 @@
         this.answering(data);
         if (action === "test_voice") {
           el("answerError").textContent = "";
-          el("answerInfo").textContent = "Home Assistant sent the voice test via WebRTC.";
+          el("castState").textContent = "Home Assistant sent the voice test via WebRTC.";
         }
         if (action === "answer" || action === "delete_mail") el("answerError").textContent = "";
         if (action !== "status") el("error").textContent = "";
@@ -2548,6 +2550,7 @@
           for (const input of this.shadowRoot.querySelectorAll("#record .row, #photos .row")) input.hidden = true;
           el("snapshot").hidden = el("clear").hidden = true;
         } else if (action === "test_voice") {
+          el("castState").textContent = "";
           if (this.data) this.answering(this.data);
           el("answerError").textContent = "Voice test failed. Check the local pipeline, speaker volume and go2rtc playback.";
         } else if (action === "phone") {

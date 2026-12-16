@@ -552,10 +552,15 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(view().incomingAudio.textContent.includes("Direct audio · Receiving sound") && requests===rawMic &&
     !view().call, "receive direct sound without Talk");
   check(targetGain===.36 && view().alternate.gain.gain.value===.36, "direct playback keeps listening volume");
+  onAudio({source:"direct",state:"connecting",stage:"reconnecting",reason:"stalled"});
+  check(view().incomingAudio.textContent.includes("timed out · Reconnecting") && attempts===1, "stalled return path keeps one subscription");
+  onAudio({source:"direct",pcm:"AEA="});
+  check(view().incomingAudio.textContent.includes("Receiving sound") && view().alternate.gain.gain.value===.36, "recovered audio keeps volume");
   volume(0);
   check(targetGain===0 && !view().call, "direct volume goes to zero without turning on mic");
   volume(100);
   onAudio({source:"direct",state:"ended"});
+  check(view().incomingAudio.textContent.includes("2-minute limit"),"expiry is distinct from failure");
   view().lastPacket=Date.now()-7000;
   await view().checkAudio();
   check(attempts===1 && !view().alternate, "direct timeout never loops");

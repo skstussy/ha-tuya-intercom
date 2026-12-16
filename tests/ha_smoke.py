@@ -203,6 +203,32 @@ async def check_video(hass):
 
 async def check_attendant(hass):
     """Exercise speech adapters, pickup, notice, private storage and deletion offline."""
+    # Route already decoded PCM to the existing sender and never publish a clip.
+    target = ("http://example.invalid/", "front")
+    peer = AsyncMock()
+    output = SimpleNamespace(
+        hass=hass,
+        entity_id=None,
+        playing=None,
+        target=None,
+        door=SimpleNamespace(talk_until=0, cast_until=0),
+        volume_level=0.4,
+        async_write_ha_state=Mock(),
+        resolve=AsyncMock(return_value=target),
+        load=AsyncMock(return_value=b"\xe8\x03" * 160),
+    )
+    await media_player.DoorSpeaker.async_play_media(
+        output,
+        "music",
+        "test",
+        via_talk=True,
+        talk_peer=peer,
+        expected_target=target,
+        require_delivery=True,
+    )
+    peer.play.assert_awaited_once()
+    assert peer.play.call_args.args[0] == b"\x90\x01" * 160
+    assert output.playing is None and output.target is None
     speaker = AsyncMock()
     speaker.available = True
     speaker.playing = None
