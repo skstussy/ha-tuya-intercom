@@ -431,6 +431,20 @@ async def main():
                 assert popup.linked_device_id(test_hass, "camera.front") == "sample"
                 assert popup.linked_device_id(test_hass, "camera.other") is None
             assert await popup.discover(hass, "sample") == (None, "no_bridge")
+            status = {}
+            dormant = {
+                "front": {
+                    "producers": [{"url": "tuya://example.invalid?device_id=sample"}]
+                }
+            }
+            popup.matched_status(dormant, "sample", (), status)
+            assert status == {"state": "closed", "viewers": 0}
+            dormant["front"]["consumers"] = [{"private": "hidden"}]
+            popup.matched_status(dormant, "sample", (), status)
+            assert status == {"state": "active", "viewers": 1}
+            status.clear()
+            popup.matched_status(dormant, "other", (), status)
+            assert not status
 
             # Re-check a playing Tuya alias when the live producer hides its URL.
             async def chunks(_size):
@@ -453,7 +467,11 @@ async def main():
                 ),
                 patch.object(popup, "async_get_clientsession", return_value=session),
             ):
-                assert await popup.discover(hass, "sample") == ("front", "matched")
+                assert await popup.discover(hass, "sample", status=status) == (
+                    "front",
+                    "matched",
+                )
+                assert status == {"state": "active", "viewers": 0}
                 assert session.get.call_count == 2
                 session.get.assert_called_with(
                     "http://example.invalid/api/config", allow_redirects=False

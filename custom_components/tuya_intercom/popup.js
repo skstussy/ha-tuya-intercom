@@ -79,10 +79,10 @@
     const timer = setTimeout(fail, talk ? 20000 : 12000);
     signal.addEventListener("abort", () => {
       clearTimeout(timer);
-      microphone?.getTracks().forEach(track => track.stop());
-      peer.getTransceivers().forEach(t => t.receiver?.track?.stop());
-      peer.close();
-      socket?.close();
+      // An ended receiver on a mobile browser must never prevent closing the transport.
+      try { microphone?.getTracks().forEach(track => track.stop()); } catch {}
+      try { peer.getTransceivers().forEach(t => t.receiver?.track?.stop()); } catch {}
+      try { peer.close(); } finally { socket?.close(); }
     }, { once: true });
     socket = new WebSocket(url);
     const send = (type, value) => socket.send(JSON.stringify({ type, value }));
@@ -297,6 +297,7 @@
       command(camera, "status").then(data => {
         if (this.isConnected && owner === connection) {
           this.rec.hidden = !data?.admin || !Array.isArray(data.clips);
+          this.canCheck = !!data?.admin;
           this.recFull = data?.clips?.length >= 10;
           this.updateStatus();
         }
@@ -943,6 +944,7 @@
     }
 
     disconnectedCallback() {
+      const checkBridge = this.canCheck && this.route?.stream && !document.hidden && this.path === viewPath();
       this.stopRecording();
       this.stopAudio();
       this.stop();
@@ -951,6 +953,9 @@
       this.outputContext = null;
       this.view.replaceChildren();
       if (active === this) active = undefined;
+      if (checkBridge) for (const card of cards) {
+        if (card.camera === this.camera && card.isConnected) card.afterClose(!!this.ringReport);
+      }
       this.hostSlot?.refresh?.();
       if (this.hostSlot?.kind === "dashboard" && !this.hostSlot.childElementCount) this.hostSlot.remove();
     }
@@ -1005,6 +1010,7 @@
     clearCall(camera, "Opened", pending.get(camera)?.slot === slot);
     if (active?.camera === camera && active.parentNode === slot) return;
     active?.dismiss();
+    for (const card of cards) if (card.camera === camera) card.clearBridge();
     active = document.createElement("tuya-intercom-view");
     active.hostSlot = slot;
     active.ringReport = report;
@@ -1015,6 +1021,7 @@
   function announce(camera, sensor, testSlot = null) {
     if (!current()?.states?.[camera] || !camera.startsWith("camera.")) return;
     const report = testSlot ? null : {time:new Date().toLocaleTimeString(), result:"Incoming call"};
+    for (const card of cards) if (card.camera === camera) card.clearBridge();
     if (report) lastRings.set(camera, report);
     if (active?.camera === camera) {
       active.ringReport = report;
@@ -1133,6 +1140,7 @@
     }
     setConfig(config) {
       if (!config.entity?.startsWith("camera.")) throw Error("Choose a camera entity.");
+      this.clearBridge();
       this.dropVideo();
       this.cast?.abort();
       this.camera = config.entity;
@@ -1166,6 +1174,7 @@
           #live{color:#032533;background:#64e1f5}
           #test{background:#ffffff0c;color:white;border:1px solid #ffffff45}
           #ringResult:not(:empty){display:block;padding:11px 18px;color:var(--soft);border-bottom:1px solid var(--line)}
+          #bridgeNote:not(:empty){display:block;padding:10px 18px;line-height:1.45;background:var(--secondary-background-color)}
           summary,button,select{cursor:pointer}
           button,select,input{font:inherit;border:0;background:var(--secondary-background-color,#eef2f6);
             color:inherit;border-radius:12px;min-height:40px;padding:0 12px;max-width:100%;box-sizing:border-box}
@@ -1233,7 +1242,7 @@
             <div class="identity">
               <img src="/tuya_intercom/icon.png" alt="">
               <div><strong id="name"></strong><small id="storage">Checking storage…</small></div>
-              <span class="idle" title="Live view on this screen is closed">Idle</span>
+              <span id="localState" class="idle" title="Live view on this screen is closed">View closed</span>
             </div>
             <div class="actions">
               <button id="live"><ha-icon icon="mdi:video-outline"></ha-icon>Live view</button>
@@ -1242,6 +1251,7 @@
             <tuya-sound-caption id="caption"></tuya-sound-caption>
           </div>
           <small id="ringResult" role="status"></small>
+          <small id="bridgeNote" role="status"></small>
           <details id="record">
             <summary><ha-icon icon="mdi:motion-sensor"></ha-icon>Recording &amp; motion<span id="motionState"></span></summary>
             <section>
@@ -1429,6 +1439,7 @@
     }
     disconnectedCallback() {
       cards.delete(this);
+      this.clearBridge();
       this.dropVideo();
       this.cast?.abort();
       clearInterval(this.timer);
@@ -1705,6 +1716,38 @@
       }
       this.fetch("monitor", enabled ? { enabled, sounds, threshold } : { enabled });
     }
+    clearBridge() {
+      clearTimeout(this.bridgeTimer);
+      this.bridgeToken = null;
+      if (this.$("bridgeNote")) this.$("bridgeNote").textContent = "";
+    }
+
+    afterClose(rang) {
+      this.clearBridge();
+      const note = this.$("bridgeNote"), owner = current()?.connection;
+      const token = this.bridgeToken = Symbol();
+      const valid = () => this.isConnected && token === this.bridgeToken && owner === current()?.connection;
+      const delays = [800,2200,4000,8000,15000];
+      const hint = rang ? " Tuya call status unknown. If the light stays red, check Tuya Smart." : "";
+      note.textContent = "View closed · Checking go2rtc…";
+      const check = async () => {
+        if (!valid() || document.hidden) return this.clearBridge();
+        let status;
+        try { status = await command(this.camera,"bridge_status"); } catch {}
+        if (!valid()) return;
+        if (status?.state === "closed") {
+          note.textContent = "go2rtc stream closed." + hint;
+          return;
+        }
+        note.textContent = status?.state === "active" ?
+          "go2rtc still connected · " + status.viewers + " active stream clients" :
+          "Unable to verify go2rtc disconnect.";
+        if (delays.length) this.bridgeTimer = setTimeout(check,delays.shift());
+        else note.textContent += hint;
+      };
+      this.bridgeTimer = setTimeout(check,delays.shift());
+    }
+
     dropVideo() {
       this.movieToken = Symbol();
       if (this.movieUrl) URL.revokeObjectURL(this.movieUrl);
@@ -1914,6 +1957,7 @@
       } catch {
         if (this.version !== version || !this.isConnected) return;
         if (action === "status") {
+          this.clearBridge();
           this.dropVideo();
           el("videos").hidden = true;
           this.videoKey = this.sdMode = null;

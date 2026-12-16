@@ -340,6 +340,7 @@ def listen(hass, connection, msg):
                 "record",
                 "record_status",
                 "record_stop",
+                "bridge_status",
                 "sd",
                 "clip",
                 "delete_clip",
@@ -411,6 +412,13 @@ async def door_command(hass, connection, msg):
         return
     if action != "status" and not user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    if action == "bridge_status":
+        state = {"state": "unknown"}
+        device = linked_device_id(hass, entity)
+        if device and check(entity, POLICY_CONTROL):
+            await discover(hass, device, status=state)
+        connection.send_result(msg["id"], state)
         return
     if action in (
         "record",

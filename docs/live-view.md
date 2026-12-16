@@ -14,7 +14,11 @@ An unopened alert expires after 30 seconds. The five-second Ring sensor works in
 
 ## Connection status
 
-**Idle** means this screen has no open player. **Connected** means the player has a live feed. **In call** means the microphone is on. **Stop talking** releases the microphone and returns to viewing. **End call** closes both. Other screens and server features such as Audio Sentinel control their own connections.
+**View closed** applies to this screen. **Connected** means the player has a live feed. **In call** means the microphone is on. **Stop talking** releases the microphone and returns to viewing. **End call** closes both. Other screens and server features such as Audio Sentinel control their own connections.
+
+After **End call**, an administrator with a matched go2rtc stream can see whether the bridge still has active clients. The dashboard checks existing stream metadata for about 30 seconds without starting a stream. A closed stream does not prove the physical bell can ring again. If the light stays red or another press is ignored, check Tuya Smart for an active call. Use Tuya Smart for calls until you have verified repeat ringing.
+
+[Tuya's doorbell calls guide](https://developer.tuya.com/en/docs/app-development/android-doorbell?id=Kalemt2dq2tjw) describes device-specific answer and hang-up messages. This integration receives a picture event and has no verified Tuya call identifier. Its Talk and End call controls manage Home Assistant media and local pickup status only.
 
 Switching tabs, hiding the app, leaving the dashboard or losing the HA connection closes the player. Returning to the tab does not reopen the camera. The player also closes after two minutes without interaction. During the final 15 seconds choose **Keep open** to extend it. Background sounds and speech cannot keep it open indefinitely.
 

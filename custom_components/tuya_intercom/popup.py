@@ -168,7 +168,25 @@ def bridge_server(hass):
     return server
 
 
-async def discover(hass, device_id):
+def matched_status(streams, device_id, aliases, status):
+    """Inspect only the verified producer. No probe, media request or stream action."""
+    name, reason = match_stream(streams, device_id, aliases)
+    if name and status is not None:
+        stream = streams[name]
+        producers = stream.get("producers") or []
+        consumers = stream.get("consumers") or []
+        if isinstance(consumers, list):
+            if consumers or any(
+                p.get("format_name") or p.get("receivers") or p.get("senders")
+                for p in producers
+            ):
+                status.update(state="active", viewers=len(consumers))
+            elif len(producers) == 1 and "url" in producers[0]:
+                status.update(state="closed", viewers=0)
+    return name, reason
+
+
+async def discover(hass, device_id, *, status=None):
     server = bridge_server(hass)
     if not server:
         return None, "no_bridge"
@@ -184,7 +202,7 @@ async def discover(hass, device_id):
             if not isinstance(streams, dict) or not any(
                 hidden_tuya(stream) for stream in streams.values()
             ):
-                return match_stream(streams, device_id)
+                return matched_status(streams, device_id, (), status)
             # An active Tuya producer drops its source from /api/streams. Verify
             # the same live alias against the same server on every talk request.
             async with session.get(
@@ -200,7 +218,7 @@ async def discover(hass, device_id):
             aliases = await hass.async_add_executor_job(
                 configured_aliases, bytes(raw), device_id
             )
-            return match_stream(streams, device_id, aliases)
+            return matched_status(streams, device_id, aliases, status)
     except (ClientError, TimeoutError, ValueError, RecursionError):
         # The response or exception can contain connection secrets.
         pass
