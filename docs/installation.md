@@ -1,0 +1,31 @@
+# Install, update or roll back
+
+For a dashboard or picture notification, try the [built-in Tuya examples](examples.md) first. The custom integration currently on the main branch is the **0.1.0 experimental starter**. Read the [limitations](versions.md) before entering any developer credentials.
+
+## Marketplace
+
+Home Assistant 2026.11 and later includes [Marketplace](https://www.home-assistant.io/integrations/marketplace/). Its GitHub connection can read public repositories only. This procedure applies once the repository is public.
+
+1. Back up Home Assistant. Sign in as an administrator and open **Settings → Marketplace**.
+2. Choose **Add from link**. Paste `https://github.com/skstussy/tuya-door-bell` and select **Add**. Choose **Integration** if asked.
+3. Open **Tuya Intercom**. Check which version or branch is offered, install it and follow the restart prompt.
+4. Go to **Settings → Devices & services → Add integration → Tuya Intercom** and follow [Cloud setup](configuration.md) for 0.1.0.
+
+Adding a link makes a repository available to your installation. It does not mean the project is listed in the default catalog.
+
+## Older installations with HACS
+
+For a public repository, open **HACS → ⋮ → Custom repositories**. Add the same GitHub URL as an **Integration**, find **Tuya Intercom** and download it. Restart Home Assistant and add the integration from Devices & services. See the [HACS custom repository guide](https://www.hacs.xyz/docs/faq/custom_repositories/).
+
+## Private or manual installation
+
+1. While signed in to GitHub with repository access, choose **Code → Download ZIP** on the branch you intend to test. Extract it locally.
+2. Save any existing `tuya_intercom` folder outside `custom_components`. Keep your built-in Tuya configuration.
+3. Copy the extracted `custom_components/tuya_intercom` folder into the Home Assistant configuration directory’s `custom_components` folder. Do not copy the outer repository folder.
+4. Confirm that `/config/custom_components/tuya_intercom/manifest.json` exists on Home Assistant OS. Restart Home Assistant and add **Tuya Intercom**.
+
+## Upgrade and rollback
+
+Use one update method at a time. Before switching from a manual copy to Marketplace, preserve your existing folder and check the offered version. Installing an older branch over a newer build may remove features.
+
+To roll back a manual update, remove any entries that require features absent from the older version, restore the entire saved folder and restart Home Assistant. Check that the original Tuya camera and events still appear. For a managed installation, choose the previous version if available or restore your Home Assistant backup.

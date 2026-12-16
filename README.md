@@ -1,54 +1,52 @@
-# Tuya Intercom Home Assistant Starter
+<p align="center">
+  <img src="IMG/tuya-intercom.png" width="360" alt="Tuya Intercom">
+</p>
 
-This ZIP contains a **starter custom integration** for Home Assistant aimed at Tuya intercom and doorbell devices.
+# Tuya Intercom for Home Assistant
 
-## What it includes
+Find out what your Tuya video doorbell sends when someone presses the button. Keep your existing camera, check the event history and build a Home Assistant notification that you can test at the door.
 
-- Config flow for Tuya cloud credentials
-- Signed Tuya OpenAPI requests
-- Device discovery polling
-- Camera entity scaffold with stream allocation call
-- Ring binary sensor scaffold
-- Answer and hangup button scaffolds
-- Debug-friendly structure for expanding toward walkie-talkie support
+[Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/tuya-door-bell/releases)
 
-## Important limitations
+**Project status** · [0.1.0](docs/versions.md) is an experimental Tuya OpenAPI integration. The [0.2.0 preview](docs/versions.md#020-preview) adds a short Ring signal from an existing Tuya event. It has passed simulated tests and is awaiting a physical doorbell test. It is not included in 0.1.0.
 
-This package is a **starter framework**, not a guaranteed fully working production integration for every Tuya intercom model.
+## Start with one press
 
-Tuya intercom support is highly device-specific. In particular:
+You can run this check with Home Assistant’s [built-in Tuya integration](https://www.home-assistant.io/integrations/tuya/) before installing anything else.
 
-- Device discovery may need a different Tuya endpoint depending on your cloud project/account-linking setup
-- Stream allocation responses vary by product family
-- Ring/answer/hangup command codes vary by device
-- Walkie-talkie / two-way audio is **not implemented** in this starter package
+1. Open **Settings → Devices & services → Devices** and select your doorbell. Look for **Doorbell picture** under **Events**.
+2. Press the physical button once and watch the event time. Wait a few seconds, walk past the camera without pressing and check the time again.
+3. If only the press changed the time, try the [test notification](docs/examples.md#test-a-notification). If both changed it, use the event as a picture alert. It cannot reliably tell you when a visitor rang.
 
-## Install
+## What works on my model?
 
-1. Unzip the package.
-2. Copy `custom_components/tuya_intercom` into your Home Assistant `custom_components` folder.
-3. Restart Home Assistant.
-4. Add the integration from **Settings → Devices & Services**.
-5. Enter your Tuya Access ID, Access Secret, and regional endpoint.
+| Feature | What to check |
+| --- | --- |
+| Live video | Open the camera in Home Assistant and confirm it plays. The *Idle* state alone tells you little about playback. |
+| Doorbell activity | Check the **Doorbell picture** timestamp. Motion and message events can mean different things on different models. |
+| Ring sensor | The 0.1.0 sensor can mistake motion for a press. The planned 0.2.0 sensor follows fresh picture events for 1–60 seconds. |
+| Answer and hang up | The 83225EPC we inspected exposed neither command. Buttons in 0.1.0 can appear even when the hardware lacks support. |
+| Two-way audio | Currently unsupported. |
 
-## Suggested logger settings
+[See the 83225EPC findings](docs/devices.md) and learn how to report another model without sharing camera data.
 
-Add this to your `configuration.yaml` while testing:
+## Add a dashboard card
+
+Replace these example entity IDs with yours. This card uses Home Assistant’s own dashboard controls.
 
 ```yaml
-logger:
-  default: info
-  logs:
-    custom_components.tuya_intercom: debug
+type: picture-glance
+title: Front door
+camera_image: camera.front_door
+camera_view: live
+entities:
+  - event.front_door_doorbell_picture
 ```
 
-## Recommended next debugging steps
+**Trying the custom integration?** Follow the [installation guide](docs/installation.md) for Marketplace, HACS or a private manual install. Version 0.1.0 requires a separate Tuya Developer Platform project. Back up your configuration before replacing an existing installation.
 
-After installation, capture and inspect:
+## Help and contributions
 
-- the returned device list
-- `/devices/{id}/status`
-- `/devices/{id}/functions`
-- the stream allocation response
+Read the [guides](docs/index.md) or [report an issue](https://github.com/skstussy/tuya-door-bell/issues). Include the model, versions and what changed during the press and walk-by tests. Keep device IDs, keys, raw diagnostics, images and stream links private.
 
-Those responses will let you map the exact DP codes and complete stream/talk support for your model.
+Independent community project developed with generative AI assistance. [Ko-fi](https://ko-fi.com/skstussy43571) · [PayPal](https://www.paypal.com/donate/?hosted_button_id=G2PU9CH6A53HU) · [MIT license](LICENSE)

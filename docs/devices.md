@@ -1,0 +1,35 @@
+# Device support
+
+## Test a press and a walk-by
+
+Open your doorbell in **Settings → Devices & services → Devices**. Keep its **Activity** panel visible. Record the time of the most recent **Doorbell picture** event before you start.
+
+| Test | Expected result for a useful ring signal |
+| --- | --- |
+| Press the physical button once | A new picture event appears close to the press. |
+| Wait for the device to settle, then walk past without pressing | The picture event time stays the same, even if a motion event appears. |
+| Press again | A second picture event appears with a new time. |
+| Check after a normal restart | Restoring the previous event should not count as a new visitor. |
+
+If the results vary, call the automation a **picture alert**. For example, a device that takes pictures whenever it wakes can send an event without anyone pressing the button. The [automation example](examples.md) is deliberately worded for this case.
+
+## Tuya 83225EPC
+
+One device reported category `sp` in Home Assistant Core 2026.12.2. The table summarizes the built-in Tuya device diagnostics. Different firmware or account permissions may change what appears.
+
+| Signal or capability | What we observed |
+| --- | --- |
+| Camera | A camera entity existed and was idle. Live playback still needs a test. |
+| `doorbell_pic` | A **Doorbell picture** event had fired. The trigger type was `triggered`. |
+| `alarm_message` | **Doorbell message** existed with an unknown state. |
+| `doorbell_active` | A string field was present. Its value did not establish a reliable press signal. |
+| `movement_detect_pic` | A separate motion picture field was present. |
+| Commands | Motion sensitivity, motion alarm, motion recording, video recording, recording mode and storage formatting. No answer or hangup command appeared. |
+
+The diagnostic record alone cannot tell us what caused the last picture. A physical press test is still pending. The custom integration has no two-way audio implementation.
+
+## Report another model
+
+Use the device’s **Download diagnostics** action locally. For a public issue, type only the model, firmware if known, Home Assistant version, integration version and relevant field names from `status` and `function`. Include the results of the three physical tests above.
+
+Keep the original export private. It can include identifiers, account details, network information and media. Do not attach a full diagnostic file, a signed video URL or a photo.

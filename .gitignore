@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+dist/
+/site/
+.env
+secrets.yaml
+tuya-*.json
+tuya_intercom-*.json

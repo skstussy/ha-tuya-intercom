@@ -1,0 +1,41 @@
+name: Doorbell compatibility or bug
+description: Report a device test or an unexpected result.
+body:
+  - type: markdown
+    attributes:
+      value: Keep full diagnostics, logs, identifiers, account information, URLs and camera images private.
+  - type: input
+    id: model
+    attributes:
+      label: Doorbell model and firmware
+      placeholder: 83225EPC, firmware unknown
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Home Assistant Core and Tuya Intercom versions
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: Which connection did you use?
+      options:
+        - Built-in Tuya events
+        - Tuya Intercom with OpenAPI
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you try and what happened?
+      description: Include the expected result. For rings, compare a button press with a walk past the camera.
+    validations:
+      required: true
+  - type: textarea
+    id: fields
+    attributes:
+      label: Relevant field names or sanitized error codes
+      description: Names only, such as doorbell_pic. Omit all values and full exports.

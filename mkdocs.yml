@@ -1,0 +1,18 @@
+site_name: Tuya Intercom
+repo_url: https://github.com/skstussy/tuya-door-bell
+theme:
+  name: material
+  features:
+    - content.code.copy
+    - navigation.top
+markdown_extensions:
+  - tables
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - Device support: devices.md
+  - Dashboard and alerts: examples.md
+  - Installation: installation.md
+  - Cloud setup: configuration.md
+  - Troubleshooting: troubleshooting.md
+  - Versions and test status: versions.md
