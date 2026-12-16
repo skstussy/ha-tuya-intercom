@@ -214,6 +214,48 @@
     };
   }
 
+  // Tap a source without connecting the analyser to a speaker. In particular,
+  // the local microphone must never feed back through the listening path.
+  function watchBands(ctx, source, meter, paused = () => false) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.minDecibels = -88;
+    analyser.maxDecibels = -16;
+    analyser.smoothingTimeConstant = .55;
+    source.connect(analyser);
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    // Keep the bands within the useful range of narrowband doorbell audio.
+    const edges = [65,180,310,480,720,1050,1560,2350,3800].map(hz =>
+      Math.min(bins.length, Math.round(hz * analyser.fftSize / ctx.sampleRate)));
+    const bars = Array.from(meter.children);
+    let frame, last = -Infinity, stopped = false;
+    const draw = now => {
+      if (stopped) return;
+      if (now - last >= 50) {
+        last = now;
+        meter.hidden = paused() || ctx.state !== "running";
+        if (!meter.hidden) {
+          analyser.getByteFrequencyData(bins);
+          bars.forEach((bar, i) => {
+            let peak = 0;
+            for (let k = edges[i]; k < edges[i+1]; k++) peak = Math.max(peak, bins[k]);
+            bar.style.setProperty("--level", String(peak / 255));
+          });
+        }
+      }
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      meter.hidden = true;
+      source.disconnect(analyser);
+    };
+  }
+
+  const bands = "<i></i>".repeat(8);
   const template = document.createElement("template");
   template.innerHTML = `
     <style>
@@ -260,10 +302,17 @@
       #rec[aria-pressed=true]::before{background:white;border-radius:2px}
       #talk[data-mic=pending]{background:#72460c;color:#fff2d8}
       #talk[data-mic=on]{background:#b32640;color:#fff}
-      #meter{display:flex;align-items:center;gap:2px;height:24px}
-      #meter i{background:currentColor;border-radius:2px;width:3px;height:100%;transform:scaleY(var(--level,.1));transition:transform 75ms linear}
-      #meter i:is(:first-child,:last-child){height:50%}
-      #meter i:is(:nth-child(2),:nth-child(4)){height:78%}
+      #levels{display:flex;align-items:center;gap:12px;padding:0 16px;min-height:44px;
+        background:#0c1925;border-bottom:1px solid #ffffff16;color:#8ee7ff;font-size:13px;font-weight:600}
+      #outside,#localMic{display:flex;align-items:center;gap:8px}
+      #outside{flex:1;min-width:0}
+      #localMic{color:#ff98aa;margin-left:auto}
+      .bands{display:flex;align-items:center;gap:2px;height:24px}
+      .bands i{background:currentColor;border-radius:2px;width:3px;height:100%;
+        transform:scaleY(max(.085,var(--level,0)));opacity:calc(.28 + var(--level,0) * 2);transition:transform 65ms linear}
+      #volume{min-width:48px;flex:1;width:0;height:40px;accent-color:#8ee7ff;margin:0;cursor:pointer}
+      #percent{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+      #volume:focus-visible{outline:2px solid currentColor;outline-offset:1px}
       #talk[data-mic=on] #mic{filter:drop-shadow(0 0 3px #ffc6cf88)}
       footer{display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:11px 16px}
       #note{margin:0;color:#c0cedb;font-size:13px;flex:1;min-width:0}
@@ -273,6 +322,7 @@
         header{padding:10px;gap:6px} header img{width:35px;height:35px} h2{font-size:17px}
         .dock{right:7px;bottom:7px}.dock button{font-size:13px;padding:0 10px;gap:5px}
         footer{padding:9px 12px;flex-wrap:wrap} #note{min-width:110px}
+        #levels{padding:0 12px;font-size:12px} #outside,#localMic{gap:6px}
         tuya-sound-caption{right:8px;top:8px}
       }
       @media(prefers-reduced-motion:no-preference){
@@ -280,12 +330,11 @@
         @keyframes openView{from{transform:translateY(12px) scale(.985);opacity:.25}}
         #talk[data-mic=pending] #mic{animation:breathe .85s infinite alternate}
         #talk[data-mic=on]{animation:broadcast 1.6s ease-out infinite}
-        .waves path{animation:breathe .85s infinite alternate}
-        .waves path+path{animation-delay:.28s}
         @keyframes breathe{from{opacity:.35}to{opacity:1}}
         @keyframes broadcast{0%{box-shadow:0 0 0 0 #ff698a99}85%,100%{box-shadow:0 0 0 7px #ff698a00}}
       }
-      @media(prefers-reduced-motion:reduce){#meter{display:none}}
+      @container(max-width:330px){.bands{gap:1px}.bands i{width:2px}}
+      @media(prefers-reduced-motion:reduce){.bands{display:none}}
       [hidden]{display:none!important}
     </style>
     <section class="viewer" aria-labelledby="title">
@@ -307,9 +356,16 @@
             <svg id="mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/>
               <path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6"/></svg>
             <span id="talkLabel">Talk</span>
-            <span id="meter" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           </button>
         </div>
+      </div>
+      <div id="levels" hidden>
+        <label id="outside" hidden>Outside
+          <span id="outsideMeter" class="bands" hidden aria-hidden="true">${bands}</span>
+          <input id="volume" type="range" min="0" max="100" value="100" aria-label="Outdoor listening volume">
+          <span id="percent">100%</span>
+        </label>
+        <div id="localMic" hidden>Mic<span id="meter" class="bands" hidden aria-hidden="true">${bands}</span></div>
       </div>
       <footer>
         <p id="note" role="status">Checking two-way audio…</p>
@@ -337,8 +393,10 @@
       this.addEventListener("keydown", e => { if (e.key === "Escape") this.dismiss(); });
       this.listen.onclick = () => {
         this.explicitMute = !this.muted;
+        if (this.muted) this.triedDirect = false;
         this.sound(!this.muted);
       };
+      this.volume.oninput = () => this.applyVolume();
       this.talk.onclick = () => this.call ? this.stop() : this.start();
       this.pauseMic.onclick = () => {
         const session = this.call;
@@ -371,6 +429,8 @@
           this.rec.hidden = !data?.admin || !Array.isArray(data.clips);
           this.canCheck = !!data?.admin;
           this.hasDirect = !!(data?.admin && data.sd_linked);
+          if (this.hasDirect && this.audioPeer && this.noTrack && this.route?.allowed)
+            this.listen.disabled = false;
           this.updateAudioButtons();
           this.recFull = data?.clips?.length >= 10;
           this.updateStatus();
@@ -588,6 +648,9 @@
           return this.fallback(false);
         }
         if (this.player?.tagName === "VIDEO") {
+          this.stopAudio();
+          this.disconnectOutput();
+          this.audioPeer = null;
           this.player.srcObject = null;
           this.player.remove();
           this.player = null;
@@ -612,7 +675,7 @@
             if (session.signal.aborted) return;
             clearTimeout(this.watchdog);
             this.playback = "Live · WebRTC";
-            this.listen.disabled = !this.alternate && !stream.getAudioTracks().length;
+            this.listen.disabled = !this.alternate && !stream.getAudioTracks().length && !this.hasDirect;
             this.tick();
           };
           this.watchdog = setTimeout(failed, 8000);
@@ -639,8 +702,72 @@
     }
 
     disconnectOutput() {
+      this.stopOutsideMeter?.();
+      this.stopOutsideMeter = null;
+      this.outputSource?.disconnect();
+      this.outputSource = null;
       this.outputNode?.disconnect();
       this.outputNode = null;
+      this.outputMedia = null;
+      this.showLevels();
+    }
+
+    showLevels() {
+      this.outside.hidden = this.muted || this.listen.disabled ||
+        !(this.alternate?.gain || this.outputNode || this.outputMedia);
+      this.localMic.hidden = !this.call?.live || this.call.paused || !this.call.track ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.levels.hidden = this.outside.hidden && this.localMic.hidden;
+    }
+
+    listeningGain() {
+      const gain = this.outputContext.createGain();
+      gain.gain.value = this.volume.valueAsNumber / 100;
+      gain.connect(this.outputContext.destination);
+      return gain;
+    }
+
+    routeToSpeakers() {
+      if (!this.outputSource || this.outputContext?.state !== "running") return false;
+      if (this.outputNode) return true;
+      // Mute just the video element to avoid playing the same track twice.
+      const gain = this.listeningGain();
+      this.outputMedia.muted = true;
+      this.outputSource.connect(gain);
+      this.outputNode = gain;
+      return true;
+    }
+
+    applyVolume() {
+      const level = this.volume.valueAsNumber / 100;
+      const media = this.outputMedia;
+      const gain = this.alternate?.gain || this.outputNode;
+      let available = !!gain;
+      if (gain) {
+        gain.gain.setTargetAtTime(level, this.outputContext.currentTime, .012);
+      } else if (media && "volume" in media) {
+        try {
+          media.volume = level;
+          available = Math.abs(media.volume - level) < .001;
+        } catch { /* Some mobile players only allow device volume. */ }
+        if (!available) available = this.routeToSpeakers();
+      }
+      this.volume.hidden = !available;
+      this.percent.textContent = available ? this.volume.value + "%" : "Use device volume";
+      this.volume.setAttribute("aria-valuetext", this.volume.value + "%");
+      this.showLevels();
+    }
+
+    connectOutput(media) {
+      this.outputMedia = media;
+      const ctx = this.outputContext;
+      if (ctx && media.srcObject?.getAudioTracks?.().length) {
+        try {
+          this.outputSource = ctx.createMediaStreamSource(media.srcObject);
+          this.stopOutsideMeter = watchBands(ctx, this.outputSource, this.outsideMeter);
+        } catch { /* Keep standard media playback if metering isn't available. */ }
+      }
+      this.applyVolume();
     }
 
     audioMessage(text) {
@@ -669,17 +796,24 @@
         node.disconnect();
         node.stop();
       }
+      alt.stopMeter?.();
+      alt.input?.disconnect();
+      alt.gain?.disconnect();
+      this.showLevels();
       this.tuyaAudio.textContent = "Try Tuya audio";
       this.updateAudioButtons();
     }
 
     async tryAudio(direct = false) {
       if (this.alternate) {
+        this.explicitMute = true;
         this.stopAudio();
         this.sound(true);
         return;
       }
       if (!this.isConnected || document.hidden || !this.route?.allowed || (direct && !this.hasDirect)) return;
+      // Do not stack an automatic attempt on a manual test, failure or timeout.
+      this.triedDirect = true;
       this.prepareOutput();
       const ctx = this.outputContext;
       if (!ctx) return this.audioMessage("Audio playback unavailable on this device.");
@@ -712,6 +846,12 @@
         this.explicitMute = false;
         this.listen.disabled = false;
         this.sound(false);
+        alt.input = ctx.createGain();
+        alt.gain = this.listeningGain();
+        alt.input.connect(alt.gain);
+        try { alt.stopMeter = watchBands(ctx, alt.input, this.outsideMeter); }
+        catch { /* Volume control still works without the meter. */ }
+        this.applyVolume();
         const unsubscribe = await current().connection.subscribeMessage(data => {
           if (!active()) return;
           const source = data.source?.toUpperCase();
@@ -732,7 +872,7 @@
             label("Direct audio · " + (step || "Connecting…"));
             return;
           }
-          if (data.state === "ended") return finish("Tuya audio ended.");
+          if (data.state === "ended") return finish(direct ? "Direct audio ended." : "Tuya audio ended.");
           if (data.state === "failed") return finish(alt.errors.join(" · ") || "Tuya audio unavailable.");
           if (!data.pcm) {
             if (data.state !== "connecting") alt.errors.push(source + (data.state === "no_audio" ? " no audio" : " unavailable"));
@@ -756,7 +896,7 @@
           if (alt.next > ctx.currentTime + 0.8) return;
           const node = ctx.createBufferSource();
           node.buffer = buffer;
-          node.connect(ctx.destination);
+          node.connect(alt.input);
           alt.nodes.add(node);
           node.onended = () => { node.disconnect(); alt.nodes.delete(node); };
           alt.next = Math.max(alt.next, ctx.currentTime + 0.12);
@@ -773,21 +913,31 @@
     useAudio(peer, stream) {
       this.disconnectOutput();
       this.audioPeer = peer;
-      this.listen.disabled = !this.alternate && !stream.getAudioTracks().length;
-      if (this.listen.disabled) {
+      this.noTrack = !stream.getAudioTracks().length;
+      this.listen.disabled = !this.alternate && this.noTrack && !this.hasDirect;
+      if (this.noTrack && !this.alternate) {
         this.audioMessage("No incoming audio track from the doorbell.");
         return;
       }
       this.sound(this.muted);
     }
 
+    async missingAudio(message) {
+      this.audioMessage(message);
+      if (this.hasDirect && !this.triedDirect && this.volume.valueAsNumber > 0 &&
+          this.route?.allowed && !this.muted && !this.alternate && !document.hidden)
+        await this.tryAudio(true);
+    }
+
     async checkAudio() {
       const peer = this.audioPeer;
-      if (this.muted || this.listen.disabled || !peer?.getStats || this.checking || !this.isConnected) return;
+      if (this.muted || this.alternate || this.listen.disabled || !peer || this.checking || !this.isConnected) return;
+      if (this.noTrack) return this.missingAudio("No incoming audio track from the doorbell.");
+      if (!peer.getStats) return;
       this.checking = true;
       try {
         const stats = await peer.getStats();
-        if (peer !== this.audioPeer || this.muted || !this.isConnected) return;
+        if (peer !== this.audioPeer || this.muted || this.alternate || !this.isConnected) return;
         let packets = 0, energy = 0, measured = false;
         stats.forEach(stat => {
           if (stat.type !== "inbound-rtp" || (stat.kind || stat.mediaType) !== "audio") return;
@@ -802,7 +952,7 @@
         if (energy > this.energy) this.lastSound = now;
         this.packets = packets;
         this.energy = energy;
-        if (now - this.lastPacket > 4500) this.audioMessage("No audio packets from the doorbell.");
+        if (now - this.lastPacket > 4500) return this.missingAudio("No audio packets from the doorbell.");
         else if (measured && now - this.lastSound > 6000) this.audioMessage("Audio connected · No sound detected at the door.");
         else if (measured && energy > 0) this.audioMessage("Receiving sound from the door");
         else if (packets) this.audioMessage("Receiving audio packets");
@@ -815,13 +965,15 @@
       const target = this.remote || this.player;
       if (!target) return;
       this.disconnectOutput();
-      if (!muted && !this.outputContext) this.prepareOutput();
+      if (!muted && this.outputContext?.state !== "running") this.prepareOutput();
       this.muted = muted;
       target.muted = muted || !!this.alternate;
       const media = target.videoElement || target;
       media.muted = target.muted;
       this.listenLabel.textContent = muted ? "Listen" : "Mute sound";
       this.listen.setAttribute("aria-pressed", String(!muted));
+      if (!muted && !this.alternate) this.connectOutput(media);
+      else this.showLevels();
       this.packets = this.energy = 0;
       this.lastPacket = this.lastSound = Date.now();
       this.audioMessage("");
@@ -830,14 +982,12 @@
       media.play()?.catch(error => {
         if (!this.isConnected || token !== this.soundAttempt ||
             (this.remote || this.player) !== target || error.name === "AbortError") return;
-        if (error.name === "NotAllowedError" && media.srcObject?.getAudioTracks?.().length &&
-            this.outputContext?.state === "running") {
+        if (error.name === "NotAllowedError") {
           try {
-            media.muted = true;
-            this.outputNode = this.outputContext.createMediaStreamSource(media.srcObject);
-            this.outputNode.connect(this.outputContext.destination);
-            media.play()?.catch(() => this.failed());
-            return;
+            if (this.routeToSpeakers()) {
+              media.play()?.catch(() => this.failed());
+              return;
+            }
           } catch { this.disconnectOutput(); }
         }
         this.sound(true);
@@ -896,28 +1046,11 @@
       if (!track || !session.context || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       try {
         const source = session.context.createMediaStreamSource(new MediaStream([track]));
-        const analyser = session.context.createAnalyser();
-        analyser.fftSize = 512;
-        source.connect(analyser);
-        const samples = new Uint8Array(analyser.fftSize);
-        let previous = 0, level = 0;
-        const draw = now => {
-          if (session.signal.aborted || this.call !== session) return;
-          if (now - previous >= 50 && session.context.state === "running") {
-            previous = now;
-            analyser.getByteTimeDomainData(samples);
-            let peak = 0;
-            for (const sample of samples) peak = Math.max(peak, Math.abs(sample - 128));
-            level = Math.max(level * .68, Math.min(1, peak / 48));
-            this.meter.hidden = !!session.paused;
-            this.meter.style.setProperty("--level", String(Math.max(.12, level)));
-          }
-          session.frame = requestAnimationFrame(draw);
-        };
-        session.frame = requestAnimationFrame(draw);
+        session.stopMeter = watchBands(session.context, source, this.meter, () => session.paused || track.muted);
       } catch { /* Browsers without analyser support still show the active mic. */ }
     }
     controls() {
+      this.showLevels();
       this.updateAudioButtons();
       this.pauseMic.hidden = !this.call?.live || !this.call.track || !!this.call.native;
       this.pauseMic.textContent = this.call?.paused ? "Resume mic" : "Mute mic";
@@ -995,10 +1128,9 @@
         } catch { /* Meter is optional. */ }
       }
       session.signal.addEventListener("abort", () => {
-        cancelAnimationFrame(session.frame);
+        session.stopMeter?.();
         session.context?.close().catch(() => {});
         this.meter.hidden = true;
-        this.meter.style.removeProperty("--level");
       }, {once:true});
       this.controls();
       this.note.textContent = "Connecting microphone…";

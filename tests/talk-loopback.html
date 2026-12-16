@@ -143,6 +143,14 @@ async function waitFor(test, stage) {
   await waitFor(()=>player.currentTime > 0.1 && videoFrames() > 0,"preview playing");
   if (requests || !preview.sender || preview.sender.track || audibleFrames || commands.includes("talk"))
     throw Error("preview must have an empty sender and no microphone");
+  const levels = meter => Array.from(meter.children, b=>Number(b.style.getPropertyValue("--level")));
+  const volume = amount => { view.volume.value=amount; view.volume.dispatchEvent(new Event("input")); };
+  const moving = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  view.listen.click();
+  if (moving) await waitFor(()=>levels(view.outsideMeter)[4]>.4, "outdoor spectrum at 880 Hz");
+  volume(42);
+  if (requests || view.levels.hidden || !view.localMic.hidden || player.volume!==.42 ||
+      view.percent.textContent!=="42%") throw Error("listening volume without mic");
   const beforeTalk = videoFrames();
   view.talk.click();
   await waitFor(()=>view.call?.live, "Talk connection");
@@ -171,9 +179,15 @@ async function waitFor(test, stage) {
   await view.checkAudio();
   if(!view.incomingAudio.textContent.includes("Receiving")) throw Error("incoming audio status");
   await view.checkTalk();
+  if (moving) await waitFor(()=>levels(view.meter)[2]>.4 && levels(view.outsideMeter)[4]>.4 &&
+    levels(view.meter)[4]<.3 && levels(view.outsideMeter)[2]<.3, "independent 440 and 880 Hz bands");
+  if (player.volume!==.42) throw Error("Talk reset listening volume");
+  volume(0);
+  if (player.volume!==0 || !mic.enabled) throw Error("volume affects microphone");
+  volume(65);
   const label = view.note.textContent;
   view.pauseMic.click();
-  if (view.call.track.enabled || player.muted) throw Error("mic-only mute");
+  if (view.call.track.enabled || player.muted || !view.localMic.hidden || view.outside.hidden) throw Error("mic-only mute");
   view.pauseMic.click();
   if (!view.call.track.enabled || connections!==1) throw Error("resume mic");
   view.talk.click();
@@ -185,10 +199,39 @@ async function waitFor(test, stage) {
     videoFrames() > beforeResume,"talk a second time");
   if (view.player !== player || player.srcObject !== stream || offers !== 1 || requests !== 2 ||
       preview.peer !== view.call.peer) throw Error("Talk restarted the video");
+  Object.defineProperty(player, "volume", {get:()=>1, set:()=>{},configurable:true});
+  volume(33);
+  if (!player.muted || view.outputNode?.gain.value.toFixed(2)!=="0.33" || !mic.enabled)
+    throw Error("read-only player volume fallback");
+  view.listen.click();
+  if (!view.outside.hidden || view.outputNode || !mic.enabled) throw Error("mute output only");
+  // The doorbell can supply video without any WebRTC audio packets. Simulate
+  // the linked HA return path with 16 kHz PCM while the original mic still sends.
+  let subscribed = 0, released = 0;
+  const pcm = new Int16Array(1280);
+  for (let i=0;i<pcm.length;i++) pcm[i]=Math.round(9000*Math.sin(2*Math.PI*1250*i/16000));
+  const chunk = btoa(String.fromCharCode(...new Uint8Array(pcm.buffer)));
+  hass.connection.subscribeMessage = async (receive, msg)=>{
+    if (!msg.direct || msg.camera!==camera) throw Error("wrong direct audio subscription");
+    subscribed++;
+    const pump = setInterval(()=>receive({source:"direct",pcm:chunk}),80);
+    return async()=>{clearInterval(pump);released++;};
+  };
+  view.hasDirect = true;
+  view.listen.click();
+  view.audioPeer = {getStats:async()=>[]};
+  view.lastPacket = Date.now()-6000;
+  const beforeDirect = audibleFrames;
+  await view.checkAudio();
+  await waitFor(()=>view.incomingAudio.textContent.includes("Receiving sound") &&
+    (!moving || levels(view.outsideMeter)[5]>.35) && audibleFrames > beforeDirect + 10,
+    "direct PCM and ongoing Talk");
+  if (subscribed!==1 || !player.muted || !mic.enabled || offers!==1 ||
+      view.alternate.gain.gain.value.toFixed(2)!=="0.33") throw Error("automatic direct audio handoff");
   view.close.click();
-  if (peak !== 1 || connections || !commands.includes("end") ||
+  if (released!==1 || peak !== 1 || connections || !commands.includes("end") ||
       mic.readyState !== "ended") throw Error("release");
-  report.textContent = "PASS · two Talks, one offer · PCMU 440 Hz · return "+returnHz+" Hz · " + label;
+  report.textContent = "PASS · two Talks, one offer · PCMU 440 Hz · return "+returnHz+" Hz · direct PCM 1250 Hz · " + label;
 })().catch(e=>report.textContent="FAIL · "+e.message).finally(()=>{
   clearInterval(timer);
   cameraTrack.stop();

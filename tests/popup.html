@@ -336,8 +336,9 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
     state = "running";
     async resume() {}
     async close() { meterClosed = true; }
-    createMediaStreamSource() { return {connect(){}}; }
-    createAnalyser() { return {getByteTimeDomainData(data) { meterSamples++; data.fill(152); }}; }
+    createMediaStreamSource() { return {connect(){},disconnect(){}}; }
+    createAnalyser() { return {frequencyBinCount:512,getByteFrequencyData(data) { meterSamples++; data[8]=153; }}; }
+    sampleRate = 48000;
   };
   window.requestAnimationFrame = draw => { meterFrame = draw; return 1; };
   let signaled = false;
@@ -413,7 +414,8 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(view().note.textContent.includes("No outgoing audio"), "stalled outgoing packets");
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
     meterFrame(100);
-    check(!view().meter.hidden && meterSamples === 1 && view().meter.style.getPropertyValue("--level") === "0.5", "outgoing level follows track");
+    check(!view().meter.hidden && meterSamples === 1 && view().meter.children[2].style.getPropertyValue("--level") === "0.6" &&
+      view().meter.children[6].style.getPropertyValue("--level") === "0", "outgoing bands follow the measured spectrum");
   }
   view().talk.click();
   if (meterFrame) {
@@ -434,6 +436,8 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(view().incomingAudio.textContent.includes("No incoming audio"), "missing audio indication");
   const testPeer = {async getStats(){return [{kind:"audio", type:"inbound-rtp",packetsReceived:12,totalAudioEnergy:0.01}]}};
   view().audioPeer = testPeer;
+  view().noTrack = false;
+  view().player.play = async () => {}; // The simulated receiver has no video frames.
   view().listen.disabled = false;
   await view().checkAudio();
   check(view().incomingAudio.textContent.includes("Receiving sound"), "receiver reports audio energy");
@@ -443,7 +447,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(rawMic === requests && !view().call, "playback fallback never opens the microphone");
   check(!view().tuyaAudio.hidden, "manual audio recovery offered");
   const regular = hass.connection.subscribeMessage;
-  let onAudio, sentToSpeaker, stopped = 0, unsubscribed = 0;
+  let onAudio, sentToSpeaker, stopped = 0, unsubscribed = 0, targetGain;
   hass.connection.subscribeMessage = async (callback, message) => {
     check(message.type === "tuya_intercom/listen" && message.camera === "camera.front", "audio restricted to linked camera");
     onAudio = callback;
@@ -452,6 +456,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   await view().outputContext?.close();
   view().outputContext = {
     state:"running", currentTime:10, async resume(){}, async close(){},
+    createGain(){return {connect(){},disconnect(){},gain:{setTargetAtTime(value){targetGain=value;}}};},
     createBuffer(c,n,hz) {
       const samples = new Float32Array(n);
       return {getChannelData:()=>samples,duration:n/hz};
@@ -464,20 +469,54 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   onAudio({source:"flv",state:"unavailable"});
   onAudio({source:"rtsp",pcm:"AEA="});
   check(view().player.muted && sentToSpeaker === 0.5 && rawMic === requests && !view().call, "signed PCM playback, no Talk or double audio");
+  const volume = amount => { view().volume.value=amount; view().volume.dispatchEvent(new Event("input")); };
+  volume(36);
+  check(targetGain===.36 && !view().outside.hidden && view().percent.textContent==="36%" &&
+    requests===rawMic, "cloud audio uses independent local volume");
   view().listen.click();
   check(stopped === 1 && unsubscribed === 1 && !view().alternate, "mute cancels audio immediately");
   onAudio({source:"rtsp",pcm:"AAA="});
   check(sentToSpeaker === 0.5, "stale audio discarded");
   view().hasDirect=true;
-  let direct;
+  let direct, attempts=0;
   hass.connection.subscribeMessage=async (callback, message)=>{
+    attempts++;
+    onAudio=callback;
     direct=message.direct;
     return async()=>{};
   };
+  view().lastPacket=Date.now()-7000;
+  await view().checkAudio();
+  check(!attempts && !view().alternate,"muted view never requests direct audio");
+  view().listen.click();
+  view().lastSound=Date.now()-9000;
+  testPeer.getStats = async()=>[{kind:"audio",type:"inbound-rtp",packetsReceived:44,totalAudioEnergy:0}];
+  await view().checkAudio();
+  check(!attempts && !view().alternate,"quiet audio with active packets stays on WebRTC");
+  view().lastPacket=Date.now()-7000;
+  await view().checkAudio();
+  await view().checkAudio();
+  check(attempts===1 && direct && !view().directAudio.hidden && view().tuyaAudio.hidden && view().player.muted,
+    "one automatic direct request on stalled audio");
+  onAudio({source:"direct",pcm:"AEA="});
+  check(view().incomingAudio.textContent.includes("Direct audio · Receiving sound") && requests===rawMic &&
+    !view().call, "receive direct sound without Talk");
+  check(targetGain===.36 && view().alternate.gain.gain.value===.36, "direct playback keeps listening volume");
+  volume(0);
+  check(targetGain===0 && !view().call, "direct volume goes to zero without turning on mic");
+  volume(100);
+  onAudio({source:"direct",state:"ended"});
+  view().lastPacket=Date.now()-7000;
+  await view().checkAudio();
+  check(attempts===1 && !view().alternate, "direct timeout never loops");
   await view().tryAudio(true);
-  check(direct && !view().directAudio.hidden && view().tuyaAudio.hidden && view().player.muted,"explicit direct audio only");
   view().directAudio.click();
-  check(!view().alternate,"release direct audio on stop");
+  check(!view().alternate && view().muted,"release direct audio on stop");
+  view().noTrack=true;
+  view().listen.click();
+  await view().checkAudio();
+  check(attempts===3 && view().alternate?.direct, "missing track allows a new explicit listen");
+  view().listen.click();
   hass.connection.subscribeMessage = async (callback,message) => {onAudio=callback;return async()=>{unsubscribed++}};
   await view().tryAudio();
   const preview = view().preview;

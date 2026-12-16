@@ -1,20 +1,12 @@
-# Tuya Intercom 0.5.7
+# Tuya Intercom 0.5.8
 
-**Live view** can now set up an empty microphone channel on a matched go2rtc stream. **Talk** attaches your microphone to the existing video connection. **Stop talking** releases it while you keep watching. **End call** closes the stream.
+**Live view → Listen** now tries **Direct audio** automatically for linked administrators when WebRTC has no audio track or sends no audio packets for about five seconds. Quiet outdoor audio stays on WebRTC. Muted video does not trigger the switch.
 
-Opening the video leaves the microphone off and does not answer a ring. If the browser or bridge cannot add the microphone in place, Talk falls back to reconnecting.
+- The **Outside** slider adjusts listening volume on the current screen. The speaker at the door stays unchanged.
+- Blue **Outside** bars show incoming sound. Pink **Mic** bars show your local microphone during Talk. Reduced motion disables the animations.
+- Direct audio uses the existing Tuya app link for up to two minutes. This extra connection can compete with video and SD playback. Mute sound or end the call to release it.
+- The compact dashboard and uninterrupted Talk on compatible go2rtc streams from 0.5.7 are included.
 
-Tested with simulated camera and phone audio in Chrome. Physical doorbell and iPhone verification is still pending.
+Manual Direct audio has delivered outdoor sound on an 83225EPC. Automatic switching while talking has been tested with simulated audio in Chrome. Physical two-way verification is pending.
 
-## Compact dashboard from 0.5.6
-
-**Intercom controls** starts collapsed. Tap once to reveal the settings and media sections. Close the group to stop local clip and voicemail playback. Incoming calls, Live view, Test call and call status stay visible.
-
-You can upgrade directly from 0.5.4. Restart Core once and refresh the dashboard. Existing QR links are retained.
-
-## Also included from 0.5.5
-
-- **Talk** requests incoming audio even after a video-only preview. Explicit mute is respected. Use **Mute mic** to pause your voice while continuing to listen over WebRTC.
-- If the cloud streams are silent, choose **Direct audio** using the existing Tuya QR link. This experimental preview can compete with another viewer and expires after two minutes. [Audio test guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.7/docs/live-view.md#direct-audio)
-- **Phone alerts** can send an optional Companion notification and request its removal when Talk connects. Open the dashboard within 30 seconds to see the pending ring. Alerts start off.
-- **Check support** now checks a versioned product definition when the home listing has no answer setting. Tuya Smart can still ring independently. This update does not change its settings or force an unsupported answer command. [Pickup and phone alerts](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.7/docs/intercom-card.md#phone-alerts)
+Restart Home Assistant Core once after updating, then refresh the dashboard. Existing QR links are retained. [Live view and audio guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.8/docs/live-view.md#direct-audio)

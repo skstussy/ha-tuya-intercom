@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.5.7](docs/release.md)** keeps video playing when you start and stop **Talk** on compatible go2rtc streams. Live view leaves your microphone off. Expand **Intercom controls** for recordings, settings and diagnostics. It also includes a [direct return audio test](docs/live-view.md#direct-audio), microphone mute during Talk, and [optional Companion app alerts](docs/intercom-card.md#phone-alerts). Tuya Smart alerts remain separate. [Check native pickup support](docs/intercom-card.md#call-diagnostics). Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md).
+**[Tuya Intercom 0.5.8](docs/release.md)** adds an **Outside** volume slider and separate audio meters for the doorbell and your microphone. On a linked administrator dashboard, **Listen** can switch to [Direct audio](docs/live-view.md#direct-audio) automatically if WebRTC delivers no audio packets. Expand **Intercom controls** for recordings, settings and [optional phone alerts](docs/intercom-card.md#phone-alerts). Tuya Smart alerts remain separate. [Check native pickup support](docs/intercom-card.md#call-diagnostics). Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md).
 
 ## Connect your existing doorbell
 

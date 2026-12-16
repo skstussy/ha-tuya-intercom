@@ -37,7 +37,11 @@ type: custom:tuya-intercom-card
 entity: camera.front_door
 ```
 
-**Live view** opens muted on that screen. Choose **Listen** for incoming sound. A preview or a silent feed can mean the source lacks video or audio tracks. Check the original camera before changing the integration.
+**Live view** opens muted on that screen. Choose **Listen** for incoming sound. When the button reads **Mute sound**, listening is on. **Talk** starts the microphone and enables listening unless you explicitly muted it.
+
+The blue **Outside** bars measure incoming sound before the local volume adjustment. The pink **Mic** bars measure your own microphone during Talk. Neither meter confirms what the other person can hear. The bars need an accessible audio stream and a browser with Web Audio support. Reduced motion hides the animations.
+
+The **Outside** slider starts at 100% for each new view. It affects only that screen, including Direct audio. If the browser cannot control playback volume, use the device volume buttons. The **Speaker** control under **Intercom controls** adjusts announcements played at the door.
 
 ## Set up talk
 
@@ -55,7 +59,7 @@ Tuya Intercom prefers Home Assistant’s native microphone control when the came
 
 ### When the doorbell sends video without sound
 
-Open **Live view → Listen**. After several seconds without incoming packets or sound, choose **Try Tuya audio**. This requests a separate stream through the existing Home Assistant Tuya account. It may briefly compete with video on cameras with a session limit. It never requests the phone microphone, answers a ring or saves audio.
+Open **Live view → Listen**. Linked administrators can use Direct audio as described below. If you still hear nothing, **Try Tuya audio** can check the cloud streams. This requests a separate stream through the existing Home Assistant Tuya account. It may briefly compete with video on cameras with a session limit. It never requests the phone microphone, answers a ring or saves audio.
 
 The card tries HTTPS FLV, fresh RTSP and HTTPS HLS in order. HLS may lag several seconds. It supports unencrypted MPEG-TS segments on the playlist origin. **Unavailable** means Tuya did not provide a usable link. **No audio** means the stream failed to deliver enough decodable audio. **Receiving sound** means the dashboard measured a signal. Verify it by listening to a visitor.
 
@@ -63,9 +67,11 @@ The test needs camera read and control access and read access to the paired even
 
 ### Direct audio
 
-An administrator who linked the doorbell through the SD setup can choose **Direct audio** during Talk, listening or a missing-audio warning. This opens a second, experimental Tuya type 4 camera preview through the linked account for up to two minutes. It can use Tuya signaling or relay services and may compete with video on cameras that limit simultaneous sessions. Video from that extra connection is discarded. The existing HA video and microphone route remain in use. The test does not start recording. A manually running HA clip can include the received sound.
+For administrators who linked the doorbell through the SD setup, the player automatically tries **Direct audio** once when listening is enabled and WebRTC has no audio track or stops sending audio packets for about five seconds. Quiet audio with packets arriving stays on WebRTC. Muted views and zero listening volume skip automatic startup.
 
-1. Start **Live view**, tap **Listen** and then **Direct audio**. Wait for the status under the video. A successful SD read alone does not prove live audio support.
+You can also choose **Direct audio** manually. This opens a second, experimental Tuya type 4 camera preview through the linked account for up to two minutes. It can use Tuya signaling or relay services and may compete with video on cameras that limit simultaneous sessions. Video from that extra connection is discarded. The existing HA video and microphone route remain in use. The test does not start recording. A manually running HA clip can include the received sound.
+
+1. Start **Live view**, tap **Listen** and wait for audio. If the switch does not happen, tap **Direct audio**. Wait for the status under the video. A successful SD read alone does not prove live audio support.
 2. With the phone away from the doorbell, ask someone outside to speak. Use headphones to reduce feedback. Tap **Talk** and verify both directions. **Mute mic** keeps the WebRTC connection open for listening while suppressing the microphone. **Resume mic** turns it back on. Use **Stop talking** to release the microphone completely.
 3. **Stop direct audio**, **Mute sound**, leaving the view or **End call** releases the extra session. SD browsing and the Tuya diagnostic feed share its connection and cannot run alongside it.
 
