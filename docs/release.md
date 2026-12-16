@@ -1,9 +1,9 @@
-# Tuya Intercom 0.5.0
+# Tuya Intercom 0.5.1
 
-Administrators can now use **Live view → Record → Stop** to save a private Home Assistant clip from the matched go2rtc stream. Open **Recordings → HA clips** to play, download or delete a clip. The limit is ten clips per doorbell, up to a minute and 32 MiB each. Outdoor audio is included when available.
+When someone answers an incoming call with **Talk** and the microphone goes live, other connected HA dashboards clear the matching banner and show **Answered in HA**. Opening video or tapping **Listen** leaves the other alerts alone.
 
-For optional **SD card** playback, open **Reconfigure** on the linked entry and approve the QR login with Tuya Smart or Smart Life. This grants app account access and saves the session and linked camera key in HA. Protect backups. The experimental native reader uses the MIT-licensed playback engine from [Tuya Recordings](https://github.com/Wheemer/tuya-recordings). No separate integration is needed. Compatibility requires testing with your camera.
+Administrators can open **Call diagnostics** to watch for doorbell events for two minutes. **Watch HA + Tuya** optionally uses the existing SD account link. It sends no answer, reject or hang-up commands. Jarvis keeps its existing settings. Tuya Smart may continue ringing and the physical call may remain active after closing HA.
 
-**End call** now checks whether go2rtc remains connected on an administrator’s dashboard. An ended stream cannot confirm a Tuya call hang-up. If the doorbell stays red or ignores another press, use Tuya Smart for calls while this is under investigation.
+The SD reader now distinguishes recognized login, camera connection, unsupported protocol and timeline errors. Device compatibility still needs verification.
 
-Keep your existing card. Update, restart HA and reopen the dashboard. [Recording and playback guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.0/docs/intercom-card.md#recordings)
+Update, restart Home Assistant and refresh each dashboard. Your existing card and SD link stay in place. [Call diagnostics guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.1/docs/intercom-card.md#call-diagnostics)

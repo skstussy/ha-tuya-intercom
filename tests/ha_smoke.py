@@ -500,6 +500,25 @@ async def main():
             assert transitions[-1] == (True, False), transitions
             print("Home Assistant ring sensor transitions:", transitions)
             viewers[0].send_message.assert_called_once()
+            for viewer in viewers:
+                popup.subscribe(hass, viewer, {"id": 3, "calls": True})
+            assert linked.latest_ring
+            token = linked.latest_ring[3]
+            linked.talk_owner = viewers[0]
+            linked.talk_until = float("inf")
+            assert not linked.pickup(viewers[1], token)
+            assert not linked.pickup(viewers[0], "old")
+            assert linked.pickup(viewers[0], token)
+            assert not linked.pickup(viewers[0], token)
+            await hass.async_block_till_done()
+            picked = viewers[0].send_message.call_args.args[0]
+            assert (
+                picked["id"] == 3
+                and picked["event"]["picked_up"]
+                and picked["event"]["ring"] == token
+            )
+            for viewer in viewers:
+                viewer.subscriptions[3]()
             for viewer in viewers[1:]:
                 viewer.send_message.assert_not_called()
             for viewer in viewers:

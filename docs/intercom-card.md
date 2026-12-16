@@ -9,6 +9,19 @@ entity: camera.front_door
 
 Tap **Incoming call** to open the video here with sound on. On-demand **Live view** starts muted. Tap **Listen** for incoming audio and **Talk** for a compatible speaker connection. The linked event and camera must belong to the same device. See [live view and two-way talk](live-view.md) for stream discovery.
 
+## Call diagnostics
+
+**Answered in HA** means a dashboard reported a live Talk microphone for that ring within one minute. This clears matching HA banners without closing other viewers. It cannot confirm that a visitor heard you or that Tuya Smart stopped ringing. **End call** releases the local viewer. If the doorbell stays red, use Tuya Smart to manage the physical call.
+
+Administrators with camera control can run a two-minute check.
+
+- **Watch HA** observes the linked doorbell’s selected device reports, HA ring, Talk and release. It needs no additional login.
+- **Watch HA + Tuya** uses the optional [SD link](#recordings) to listen for device and account messages from Tuya. SD browsing is unavailable during this check. A connected feed verifies subscription only. A partial feed can miss events.
+- **Stop check** disconnects early. The check opens no media, sends no call commands and leaves the answering service enabled if it was already on. It runs on HA even if the dashboard closes.
+- Only this doorbell’s event labels and elapsed times appear. The latest 16 entries stay in memory until the next check or integration reload. App identifiers are compared using a temporary digest. Raw messages and identifiers are never saved by the check.
+
+A **43** line identifies a recognized doorbell event. A **308** line indicates a call signal. **Same ID** links it to the last observed app ring. A missing line does not establish that the device ignored a call. HA picture events alone do not identify a native call.
+
 ## Mobile app
 
 A connected dashboard can display the same incoming call alert in the Home Assistant companion app. A sleeping or backgrounded phone may suspend the connection. Use a separate [mobile notification](https://companion.home-assistant.io/docs/notifications/notifications-basic/) to reach a locked phone. This example sends text only. Replace the sensor, phone action and dashboard path. Tapping it takes you to the dashboard where you can open **Live view**.

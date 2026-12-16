@@ -164,12 +164,14 @@ class Attendant:
             )
 
     @callback
-    def ring(self, sensor, source, camera):
+    def ring(self, sensor, source, camera, ring=None):
+        if source != self.door.source or camera != self.door.camera:
+            return
+        if ring:
+            self.door.new_ring(sensor, source, camera, ring)
         if (
             not self.pipeline
             or self.door.talk_until > monotonic()
-            or source != self.door.source
-            or camera != self.door.camera
             or (self.task and not self.task.done())
         ):
             return

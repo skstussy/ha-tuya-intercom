@@ -6,7 +6,8 @@
 const result = document.querySelector("output");
 const root = document.querySelector("home-assistant");
 const dom = root.attachShadow({ mode: "open" });
-const eventData = { camera: "camera.front", sensor: "binary_sensor.ring" };
+const eventData = { camera: "camera.front", sensor: "binary_sensor.ring", ring:"0123456789abcdef12345678" };
+const pickups = [];
 let ring, subscribed, starts = 0, stops = 0, rawMic = 0, route = { allowed: true, stream: null };
 const hass = root.hass = {
   panelUrl: "door", panels: { door: { component_name: "lovelace" }, settings: { component_name: "config" } },
@@ -14,6 +15,7 @@ const hass = root.hass = {
     "binary_sensor.ring": { attributes: {} } },
   connection: { connected: true, async subscribeMessage(callback, msg) { ring = callback; subscribed = msg; return async () => {}; } },
   async callWS(msg) {
+    if (msg.action === "pickup") pickups.push(msg.ring);
     if (msg.type === "tuya_intercom/door") return {
       storage: { state: "No card detected", recording: false }, images: [], sounds: ["speech"],
       selected: ["speech"], admin: true, motion: true, threshold: 0.4, sentinel: "Off"
@@ -70,6 +72,11 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   ring(eventData);
   check(!view() && banner().querySelector("b").textContent === "Incoming call" && !starts && !rawMic, "ring is only a banner");
   check(dashboard.contains(banner().host), "dashboard without card receives an in-flow call");
+  ring({...eventData, ring:"older", picked_up:true});
+  check(banner(), "older pickup ignored");
+  ring({...eventData, picked_up:true});
+  check(subscribed.calls && !banner() && !view(), "matching pickup clears incoming banner");
+  ring(eventData);
   ring(eventData);
   check(!view() && dashboard.querySelectorAll("tuya-intercom-incoming").length === 1, "repeat ring refreshes one call");
   answer();
@@ -93,9 +100,11 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   v.listen.click();
   check(!v.player.muted && !starts && v.listen.getAttribute("aria-pressed") === "true" && v.talk.dataset.mic === "off", "listen without microphone");
   v.talk.click();
+  check(!pickups.length, "listen and pending mic do not answer");
   check(v.talk.dataset.mic === "pending" && v.talkLabel.textContent === "Cancel", "pending permission is not an active mic");
   await settle();
   check(starts === 1 && v.talk.dataset.mic === "on", "explicit native talk");
+  check(pickups.length === 1 && pickups[0] === eventData.ring, "pickup after mic on");
   check(v.status.textContent.startsWith("In call") && v.close.textContent.trim() === "End call", "live call status and hang up");
   v.close.click();
   check(!view() && stops === 1 && !dashboard.children.length, "closing releases native microphone and dashboard row");
@@ -148,6 +157,13 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   hass.callWS = beforeMedia;
   fixture.clips = [{id:"1797451000-0123456789abcdef",size:3}];
   fixture.sd_linked = true;
+  fixture.call_check = {active:false,state:"Off",events:[]};
+  await card.fetch();
+  check(!field("signals").hidden && !field("watchApp").hidden,"optional native check on linked admin card");
+  fixture.call_check = {active:true,state:"Watching HA + Tuya",events:["+4s · HA ring"]};
+  await card.fetch();
+  check(field("watchApp").hidden && field("signalLog").textContent.includes("HA ring"),"read-only check status");
+  fixture.call_check = null;
   const first = Math.floor(Date.now()/1000)-600;
   hass.callWS = async msg => {
     if (msg.action==="clip") return {part:"YWJj"};
@@ -205,6 +221,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(field("motion_switch").disabled && field("snapshot").hidden && field("capture").parentElement.hidden, "unavailable and restricted controls");
   check(!field("audioInfo").hidden && field("audioInfo").textContent.includes("no audio packets"), "troubleshoot missing audio");
   check(field("answering").hidden && !field("mailList").length, "mailbox removed for non-admin");
+  check(field("signals").hidden && !field("signalLog").textContent, "no diagnostics on restricted dashboard");
   hass.callWS = originalWS;
   const report = card.shadowRoot.getElementById("ringResult");
   check(report.textContent.includes("Last ring on this screen") && report.textContent.includes("Live"), "physical ring result");

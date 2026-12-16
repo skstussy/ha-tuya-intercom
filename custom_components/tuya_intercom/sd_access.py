@@ -18,6 +18,47 @@ REGIONS = {
 }
 
 
+def failure_code(error):
+    """Return a fixed category only. SDK exception text can contain secrets."""
+    stages = {
+        "RecordingBackendAuthError": "sd_login",
+        "NativeGatewayAuthError": "sd_login",
+        "NativeCameraConfigAuthError": "sd_login",
+        "NativeGatewayDeviceOfflineError": "sd_offline",
+        "NativeAppMqttError": "sd_mqtt",
+        "NativeGatewayError": "sd_gateway",
+        "NativeGatewayProtocolError": "sd_gateway",
+        "NativeCameraConfigError": "sd_config",
+        "NativeSessionError": "sd_config",
+        "NativeBackendSetupError": "sd_setup",
+        "NativeRelayRuntimeError": "sd_transport",
+        "NativeRelayPlaybackError": "sd_transport",
+        "TuyaIpcP2pConnectionError": "sd_transport",
+        "RecordingBackendUnavailable": "sd_session",
+        "RecordingBackendError": "sd_catalog",
+    }
+    stage = "sd_read"
+    for _ in range(8):
+        if not error:
+            break
+        if isinstance(error, ImportError):
+            return "sd_import"
+        if isinstance(error, TimeoutError):
+            return "sd_timeout"
+        if isinstance(error, subprocess.SubprocessError):
+            return "sd_format"
+        if type(error).__name__ == "NativeRelayRuntimeError":
+            if str(error).startswith("Native playback currently supports P2P type 4"):
+                return "sd_protocol"
+            if "catalog timed out" in str(error):
+                return "sd_catalog_timeout"
+        stage = stages.get(type(error).__name__, stage)
+        if stage in ("sd_login", "sd_offline"):
+            return stage
+        error = error.__cause__
+    return stage
+
+
 def gateway_for(options):
     from .sd_native.lib.native_gateway import NativeAppGatewayClient
 

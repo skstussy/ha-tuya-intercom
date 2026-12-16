@@ -2,6 +2,7 @@
 
 import asyncio
 from pathlib import Path
+from secrets import token_hex
 from urllib.parse import urljoin
 
 import voluptuous as vol
@@ -22,6 +23,7 @@ from .const import CONF_SOURCE, DOMAIN
 from .discovery import configured_aliases, hidden_tuya, match_stream
 
 SIGNAL = f"{DOMAIN}_live"
+PICKUP = f"{DOMAIN}_pickup"
 SOUND_SIGNAL = f"{DOMAIN}_sound"
 URL = f"/{DOMAIN}/popup.js"
 
@@ -40,7 +42,7 @@ async def async_setup_popup(hass):
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, talk_route)
-    frontend.add_extra_js_url(hass, f"{URL}?v=0.5.0")
+    frontend.add_extra_js_url(hass, f"{URL}?v=0.5.1")
 
 
 def paired_camera(registry, source_id):
@@ -63,28 +65,33 @@ def async_show_camera(hass, sensor_id, source_id):
     """Publish a fresh press, never an image, stream address or camera token."""
     camera_id = paired_camera(er.async_get(hass), source_id)
     if camera_id:
-        async_dispatcher_send(hass, SIGNAL, sensor_id, source_id, camera_id)
+        async_dispatcher_send(
+            hass, SIGNAL, sensor_id, source_id, camera_id, token_hex(12)
+        )
 
 
 @callback
 @websocket_api.websocket_command(
-    {"type": "tuya_intercom/subscribe", vol.Optional("audio"): bool}
+    {
+        "type": "tuya_intercom/subscribe",
+        vol.Optional("audio"): bool,
+        vol.Optional("calls"): bool,
+    }
 )
 def subscribe(hass, connection, msg):
     """Only updated dashboards opt in to captions, independent of ring events."""
 
     @callback
-    def forward(sensor_id, source_id, camera_id):
+    def forward(sensor_id, source_id, camera_id, ring, picked_up=False):
         allowed = connection.user.permissions.check_entity
         if all(
             allowed(entity_id, POLICY_READ)
             for entity_id in (sensor_id, source_id, camera_id)
         ):
-            connection.send_message(
-                websocket_api.event_message(
-                    msg["id"], {"camera": camera_id, "sensor": sensor_id}
-                )
-            )
+            event = {"camera": camera_id, "sensor": sensor_id}
+            if msg.get("calls"):
+                event.update(ring=ring, picked_up=picked_up)
+            connection.send_message(websocket_api.event_message(msg["id"], event))
 
     @callback
     def caption(source, camera_id, detection):
@@ -102,6 +109,8 @@ def subscribe(hass, connection, msg):
         )
 
     stops = [async_dispatcher_connect(hass, SIGNAL, forward)]
+    if msg.get("calls"):
+        stops.append(async_dispatcher_connect(hass, PICKUP, forward))
     if msg.get("audio"):
         stops.append(async_dispatcher_connect(hass, SOUND_SIGNAL, caption))
 

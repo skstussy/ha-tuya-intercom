@@ -15,6 +15,23 @@
   let active, connection, unsubscribe;
   let broadcast;
   const idleLimit = 120000;
+  const sdFailure = error => ({
+    sd_busy: "Stop the Tuya call check or wait for the current recording request to finish.",
+    sd_login: "Tuya rejected the session. Reconfigure SD access with a fresh QR code.",
+    sd_offline: "Tuya reports the doorbell offline.",
+    sd_mqtt: "Could not open the Tuya app messaging connection.",
+    sd_gateway: "Tuya did not return the camera connection settings.",
+    sd_config: "The doorbell returned incompatible connection settings.",
+    sd_setup: "SD setup is incomplete. Reconfigure the account link.",
+    sd_import: "HA could not load an SD playback dependency.",
+    sd_protocol: "This camera uses a different playback protocol. The reader supports Tuya P2P type 4.",
+    sd_transport: "The direct camera connection failed. Close other viewers and retry.",
+    sd_session: "The camera playback session could not start.",
+    sd_catalog: "The camera returned an invalid recording index.",
+    sd_catalog_timeout: "The camera did not return the recording index in time.",
+    sd_timeout: "The SD request timed out. Close other viewers and retry.",
+    sd_format: "HA could not convert the recording for playback."
+  })[error?.code] || "Could not read the SD card. Check storage and close other viewers.";
   const viewPath = () => [current()?.panelUrl, location.pathname].join("|");
   // Per dashboard session only. No images, identifiers or history go to storage.
   const lastRings = new Map();
@@ -321,7 +338,7 @@
       this.checkAudio();
       this.checkTalk();
       const report = this.ringReport;
-      if (report && this.playback) report.result = this.playback;
+      if (report && !report.pickedUp && this.playback) report.result = this.playback;
     }
 
     updateStatus() {
@@ -770,6 +787,8 @@
       const session = this.call;
       if (!session || session.signal.aborted || session.live) return;
       session.live = true;
+      if (session.ring && session.owner === current()?.connection)
+        command(this.camera, "pickup", {ring:session.ring}).catch(() => {});
       session.track = track;
       session.sent = session.energy = 0;
       session.lastInput = session.lastSent = Date.now();
@@ -849,6 +868,7 @@
       broadcast?.abort();
       if (this.muted && !this.explicitMute && !this.listen.disabled) this.sound(false);
       const session = this.call = new AbortController();
+      session.ring = this.ringReport?.ring;
       session.native = this.nativeTalk;
       session.owner = current()?.connection;
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches && window.AudioContext) {
@@ -1018,9 +1038,9 @@
     active.open(camera, listen);
   }
 
-  function announce(camera, sensor, testSlot = null) {
+  function announce(camera, sensor, testSlot = null, ring) {
     if (!current()?.states?.[camera] || !camera.startsWith("camera.")) return;
-    const report = testSlot ? null : {time:new Date().toLocaleTimeString(), result:"Incoming call"};
+    const report = testSlot ? null : {time:new Date().toLocaleTimeString(), result:"Incoming call", ring};
     for (const card of cards) if (card.camera === camera) card.clearBridge();
     if (report) lastRings.set(camera, report);
     if (active?.camera === camera) {
@@ -1091,16 +1111,23 @@
     connection = hass?.connection;
     if (!connection) return;
     const owner = connection;
-    owner.subscribeMessage(({ camera, sensor, detection }) => {
+    owner.subscribeMessage(({ camera, sensor, detection, ring, picked_up }) => {
       const latest = current();
       if (latest?.connection !== owner || !dashboard(latest) || !latest.states?.[camera]) return;
       if (detection !== undefined) {
         for (const badge of captions) badge.update(camera, detection);
+      } else if (picked_up) {
+        const report = lastRings.get(camera);
+        if (!ring || !latest.states?.[sensor] || report?.ring !== ring) return;
+        report.pickedUp = true;
+        report.result = "Answered in HA";
+        if (pending.get(camera)?.report === report) clearCall(camera, report.result);
+        for (const card of cards) if (card.camera === camera) card.refresh();
       } else if (latest.states?.[sensor]) {
         broadcast?.abort();
-        announce(camera, sensor);
+        announce(camera, sensor, null, ring);
       }
-    }, { type: "tuya_intercom/subscribe", audio: true }).then(remove => {
+    }, { type: "tuya_intercom/subscribe", audio: true, calls: true }).then(remove => {
       if (owner === connection) unsubscribe = remove;
       else remove();
     }).catch(() => {
@@ -1355,6 +1382,18 @@
               </section>
             </section>
           </details>
+          <details id="signals" hidden>
+            <summary><ha-icon icon="mdi:phone-check-outline"></ha-icon>Call diagnostics<span id="signalStatus"></span></summary>
+            <section>
+              <p>Watch this doorbell for two minutes. Only event labels and relative times stay in memory. No audio, video or call commands. The answering service keeps its current settings.</p>
+              <p id="signalHelp"></p>
+              <div class="pair">
+                <button id="watchHA">Watch HA</button>
+                <button id="watchApp">Watch HA + Tuya</button>
+              </div>
+              <p id="signalLog" style="white-space:pre-line" role="status"></p>
+            </section>
+          </details>
           <small role="alert" id="error"></small>
         </ha-card>`;
       const el = this.$;
@@ -1377,6 +1416,8 @@
         catch { el("videoInfo").textContent = "Could not delete clip."; }
       };
       el("test").onclick = () => announce(this.camera, null, el("inline"));
+      el("watchHA").onclick = () => this.fetch("call_check",{enabled:!this.data?.call_check?.active});
+      el("watchApp").onclick = () => this.fetch("call_check",{enabled:true,native:true});
       el("live").onclick = () => openInline(this.camera, el("inline"), false);
       el("photos").ontoggle = () => this.photo();
       el("older").onclick = () => this.photo(1);
@@ -1802,8 +1843,8 @@
         }));
         el("sdTimeline").hidden = el("sdList").hidden = el("sdPlay").hidden = false;
         this.selectTime(true);
-      } catch {
-        if (token === this.movieToken) el("videoInfo").textContent = "Could not read SD card. Close live view, check storage and retry. Reconfigure if the login expired.";
+      } catch (error) {
+        if (token === this.movieToken) el("videoInfo").textContent = sdFailure(error);
       } finally { el("sdBrowse").disabled = false; }
     }
 
@@ -1848,7 +1889,7 @@
         el("videoSave").download = "doorbell-"+time+".mp4";
         el("movie").hidden = el("videoSave").hidden = false;
         el("videoInfo").textContent = (sd ? "SD · " : "HA · ") + new Date(time*1000).toLocaleString();
-      } catch { if (valid()) el("videoInfo").textContent = "Clip unavailable. Try again with live view closed."; }
+      } catch (error) { if (valid()) el("videoInfo").textContent = sd ? sdFailure(error) : "Clip unavailable. Try again with live view closed."; }
     }
 
     async fetch(action = "status", fields) {
@@ -1868,6 +1909,15 @@
         const data = await command(this.camera, action, fields);
         if (this.version !== version || !this.isConnected) return;
         this.data = data;
+        const check = data.admin && data.call_check;
+        el("signals").hidden = !check;
+        el("signalStatus").textContent = check?.state || "";
+        el("signalLog").textContent = check?.events?.join("\n") || (check?.active ? "Waiting for signals…" : "");
+        el("watchHA").textContent = check?.active ? "Stop check" : "Watch HA";
+        el("watchApp").hidden = !data.sd_linked || !!check?.active;
+        el("signalHelp").textContent = data.sd_linked
+          ? "Watch HA + Tuya uses the linked app session. SD browsing pauses during that check."
+          : "To include Tuya app signals, link SD access through Reconfigure.";
         el("videos").hidden = !data.admin || !Array.isArray(data.clips);
         if (el("videos").hidden) {
           this.videoKey = null;
@@ -1958,6 +2008,8 @@
         if (this.version !== version || !this.isConnected) return;
         if (action === "status") {
           this.clearBridge();
+          el("signals").hidden = true;
+          el("signalLog").textContent = "";
           this.dropVideo();
           el("videos").hidden = true;
           this.videoKey = this.sdMode = null;
@@ -1974,6 +2026,8 @@
         } else if (action === "test_voice") {
           if (this.data) this.answering(this.data);
           el("answerError").textContent = "Voice test failed. Check the local pipeline, speaker volume and go2rtc playback.";
+        } else if (action === "call_check") {
+          el("signalLog").textContent = "Could not change the check. Close SD playback and check camera access.";
         } else if (action === "answer" || action === "delete_mail") {
           el("answerError").textContent = "Change failed. Check speaker, pipeline and access.";
         } else el("error").textContent = action === "snapshot" ?

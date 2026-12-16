@@ -78,6 +78,7 @@ with patch.dict(sys.modules, stub):
     from intercom import (
         api,
         audio_model,
+        call_check,
         clips,
         config_flow,
         device_manager,
@@ -98,7 +99,143 @@ def response(result=None, **kwargs):
     return Mock(**{"json.return_value": {"success": True, "result": result, **kwargs}})
 
 
+class CallCheckTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.topics = call_check.topics_for(
+            {"uid": "account", "partner_identity": "partner"}, "front"
+        )
+        self.door = SimpleNamespace(
+            device_id="front",
+            hass=SimpleNamespace(
+                async_create_background_task=lambda coro, name: asyncio.create_task(
+                    coro
+                ),
+                async_add_executor_job=AsyncMock(
+                    return_value=(Mock(), self.topics, "key", Mock())
+                ),
+            ),
+            entry=SimpleNamespace(data={"sd": {}}),
+        )
+        self.check = call_check.CallCheck(self.door)
+
+    def message(self, protocol=43, **extra):
+        data = {
+            "devId": "front",
+            "etype": "ac_doorbell",
+            "edata": "private-token",
+            **extra,
+        }
+        return SimpleNamespace(
+            topic=self.topics[1],
+            retain=False,
+            payload=json.dumps({"protocol": protocol, "data": data}).encode(),
+        )
+
+    def test_scope(self):
+        def parse(msg):
+            return call_check.parse_message(msg, self.topics, "front", "key", b"salt")
+
+        for values in (
+            {"devId": "other"},
+            {"devId": ""},
+            {"gwId": "other"},
+            {"cid": "other"},
+            {"etype": "motion"},
+        ):
+            self.assertIsNone(parse(self.message(**values)))
+        for attr, value in (
+            ("retain", True),
+            ("topic", "unrelated"),
+            ("payload", b"{"),
+            ("payload", b"x" * 65537),
+        ):
+            msg = self.message()
+            setattr(msg, attr, value)
+            self.assertIsNone(parse(msg))
+        for unsafe in ("#", "x/y", "+", "", "x\x00"):
+            with self.assertRaises(ValueError):
+                call_check.topics_for(
+                    {"uid": unsafe, "partner_identity": "partner"}, "front"
+                )
+        self.assertEqual(
+            parse(self.message())[2],
+            parse(self.message(308, messageId="private-token"))[2],
+        )
+        self.assertNotIn(
+            "private", str(parse(self.message(308, action="private-token")))
+        )
+
+    async def test_read_only(self):
+        seen = asyncio.Event()
+
+        async def feed():
+            yield self.message()
+            yield self.message(308, action="answer", messageId="private-token")
+            yield self.message(308, action="hangup", messageId="another-private")
+            seen.set()
+            await asyncio.Future()
+
+        client = AsyncMock()
+        client.messages = feed()
+        client.subscribe.return_value = [1, 0, 1]
+        context = AsyncMock()
+        context.__aenter__.return_value = client
+        with patch.dict(
+            sys.modules,
+            {"aiomqtt": module("aiomqtt", Client=Mock(return_value=context))},
+        ):
+            self.check.start(True, lambda: True)
+            with self.assertRaises(ValueError):
+                self.check.start(False, lambda: True)
+            await asyncio.wait_for(seen.wait(), 2)
+            self.check.reports(["doorbell_active", "other"])
+            await self.check.stop()
+        self.assertFalse(self.check.running)
+        client.publish.assert_not_called()
+        context.__aexit__.assert_awaited_once()
+        summary = str(self.check.summary())
+        for word in (
+            "ac_doorbell",
+            "answer · Same ID",
+            "hangup · Different ID",
+            "Doorbell active report",
+        ):
+            self.assertIn(word, summary)
+        for word in ("private", "account", "front", "other", "partner"):
+            self.assertNotIn(word, summary)
+
+    async def test_local_expiry(self):
+        with self.assertRaises(ValueError):
+            self.check.start(False, lambda: False)
+        with patch.object(call_check, "WINDOW", 0):
+            self.check.start(False, lambda: True)
+            for _ in range(30):
+                self.check.note("HA ring")
+            await self.check.task
+        self.check.note("too late")
+        self.assertEqual(len(self.check.lines), 16)
+        self.assertNotIn("too late", str(self.check.summary()))
+        self.door.hass.async_add_executor_job.assert_not_awaited()
+
+
 class RecordingTests(unittest.IsolatedAsyncioTestCase):
+    def test_sd_errors_do_not_leak_device_or_session(self):
+        runtime = type("NativeRelayRuntimeError", (RuntimeError,), {})
+        outer = RuntimeError("private device")
+        outer.__cause__ = runtime(
+            "Native catalog timed out (private connection details)"
+        )
+        self.assertEqual(sd_access.failure_code(outer), "sd_catalog_timeout")
+        self.assertEqual(
+            sd_access.failure_code(
+                runtime("Native playback currently supports P2P type 4 cameras")
+            ),
+            "sd_protocol",
+        )
+        self.assertEqual(
+            sd_access.failure_code(ValueError("private session")), "sd_read"
+        )
+
     async def test_qr_limits_inventory_to_paired_camera(self):
         from dataclasses import make_dataclass
 

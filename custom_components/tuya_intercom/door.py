@@ -13,16 +13,21 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.storage import Store
 
 from .answer import Attendant
 from .audio_model import SOUNDS
+from .call_check import CallCheck
 from .const import CONF_SOURCE, DOMAIN
 from .incoming import relay
 from .monitor import Sentinel
-from .popup import bridge_server, discover, linked_device_id, paired_camera
+from .popup import PICKUP, bridge_server, discover, linked_device_id, paired_camera
 from .recordings import Recordings, inventory
+from .sd_access import failure_code
 from .storage import card_status, control_entities, motion_update
 
 MAX_JPEG = 512 * 1024
@@ -77,6 +82,8 @@ class Door:
         self.silence_until = 0
         self.talk_until = 0
         self.talk_owner = None
+        self.latest_ring = None
+        self.call_check = CallCheck(self)
         self.cast_owner = None
         self.cast_until = 0
         self.lock = asyncio.Lock()
@@ -86,6 +93,31 @@ class Door:
         return er.async_get(self.hass).async_get_entity_id(
             "event", "tuya", self.entry.data[CONF_SOURCE]
         )
+
+    def new_ring(self, sensor, source, camera, ring):
+        self.latest_ring = (sensor, source, camera, ring, monotonic() + 60)
+        self.call_check.note("HA ring")
+
+    def pickup(self, owner, ring):
+        """Acknowledge this press only on HA dashboards after the mic goes live."""
+        if (
+            not self.latest_ring
+            or self.talk_owner is not owner
+            or self.talk_until <= monotonic()
+        ):
+            return False
+        sensor, source, camera, token, expires = self.latest_ring
+        if (
+            ring != token
+            or monotonic() >= expires
+            or self.source != source
+            or self.camera != camera
+        ):
+            return False
+        self.latest_ring = None
+        self.call_check.note("HA Talk microphone on")
+        async_dispatcher_send(self.hass, PICKUP, sensor, source, camera, token, True)
+        return True
 
     @property
     def camera(self):
@@ -128,6 +160,7 @@ class Door:
         )
 
     async def close(self, event=None):
+        await self.call_check.stop()
         await self.video.close()
         if self.audio_task:
             self.audio_task.cancel()
@@ -143,6 +176,7 @@ class Door:
 
     @callback
     def on_update(self, changes=None, times=None):
+        self.call_check.reports(changes)
         stamp = motion_update(changes, times, time() * 1000, self.last_stamp)
         if not stamp or not self.hass.is_running:
             return
@@ -216,6 +250,7 @@ class Door:
             "storage": card_status(device),
             "clips": self.video.files if user.is_admin else [],
             "sd_linked": bool(self.entry.data.get("sd")),
+            "call_check": self.call_check.summary() if user.is_admin else None,
             "recording": self.video.status if user.is_admin else "",
             "controls": controls,
             "writable": [
@@ -329,6 +364,8 @@ def listen(hass, connection, msg):
                 "clear",
                 "monitor",
                 "talk",
+                "pickup",
+                "call_check",
                 "end",
                 "answer",
                 "test_voice",
@@ -347,6 +384,8 @@ def listen(hass, connection, msg):
             ]
         ),
         vol.Optional("enabled"): bool,
+        vol.Optional("native"): bool,
+        vol.Optional("ring"): vol.All(str, vol.Length(min=24, max=24)),
         vol.Optional("timestamp"): int,
         vol.Optional("clip"): vol.All(str, vol.Length(max=40)),
         vol.Optional("offset"): vol.All(int, vol.Range(min=0, max=33554432)),
@@ -390,9 +429,12 @@ async def door_command(hass, connection, msg):
         image = next((p for p in door.saved if p["time"] == msg.get("timestamp")), None)
         connection.send_result(msg["id"], image)
         return
-    if action in ("talk", "end"):
+    if action in ("talk", "end", "pickup"):
         if not check(entity, POLICY_CONTROL):
             connection.send_error(msg["id"], "unauthorized", "Camera control required")
+            return
+        if action == "pickup":
+            connection.send_result(msg["id"], door.pickup(connection, msg.get("ring")))
             return
         if action == "talk":
             if door.talk_until > monotonic() and door.talk_owner is not connection:
@@ -405,6 +447,7 @@ async def door_command(hass, connection, msg):
             if door.speaker and door.speaker.playing:
                 await door.speaker.async_media_stop()
         elif door.talk_owner is connection:
+            door.call_check.note("HA Talk released")
             door.talk_owner = None
             door.talk_until = 0
             door.silence_until = monotonic() + 2
@@ -412,6 +455,49 @@ async def door_command(hass, connection, msg):
         return
     if action != "status" and not user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    if action == "call_check":
+        if msg.get("enabled"):
+            source = door.source
+            device = linked_device_id(hass, entity)
+            native = msg.get("native", False)
+
+            def authorized():
+                return (
+                    user.is_admin
+                    and check(entity, POLICY_CONTROL)
+                    and check(entity, POLICY_READ)
+                    and check(source, POLICY_READ)
+                    and source == door.source
+                    and entity == door.camera
+                    and bool(device)
+                    and device == door.device_id
+                    and linked_device_id(hass, entity) == device
+                    and hass.data.get(DOMAIN, {}).get(door.entry.entry_id) is door
+                    and not door.video.closed
+                )
+
+            try:
+                if not door.resolve() or (
+                    native
+                    and (
+                        device
+                        not in (door.entry.data.get("sd") or {}).get(
+                            "device_local_keys", {}
+                        )
+                        or door.video.sd_pending
+                    )
+                ):
+                    raise ValueError
+                door.call_check.start(native, authorized)
+            except ValueError:
+                connection.send_error(
+                    msg["id"], "unavailable", "Call check unavailable"
+                )
+                return
+        else:
+            await door.call_check.stop()
+        connection.send_result(msg["id"], door.summary(user))
         return
     if action == "bridge_status":
         state = {"state": "unknown"}
@@ -447,11 +533,19 @@ async def door_command(hass, connection, msg):
         try:
             if not door.resolve() or not allowed():
                 raise ValueError
+            if action == "sd" and (
+                (door.call_check.running and door.call_check.native)
+                or door.video.task
+                or door.video.sd_pending
+            ):
+                connection.send_error(msg["id"], "sd_busy", "SD session busy")
+                return
             result = await door.video.handle(connection, msg, allowed)
             if not allowed():
                 raise ValueError
-        except Exception:  # noqa: BLE001 - keep recording and authorization errors private
-            connection.send_error(msg["id"], "unavailable", "Recording unavailable")
+        except Exception as err:  # noqa: BLE001 - return only a fixed code
+            code = failure_code(err) if action == "sd" and allowed() else "unavailable"
+            connection.send_error(msg["id"], code, "Recording unavailable")
             return
         connection.send_result(msg["id"], result)
         return

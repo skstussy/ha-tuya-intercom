@@ -56,6 +56,10 @@ Live view closes when hidden, on navigation, or after two minutes of inactivity.
 
 Record up to one minute to Home Assistant and play or download private clips. Optional QR authorization adds a native SD timeline for compatible doorbells. See [Recordings](intercom-card.md#recordings).
 
+## 0.5.1
+
+Talk acknowledges the matching incoming call across connected HA dashboards. [Call diagnostics](intercom-card.md#call-diagnostics) lets administrators compare HA events with optional Tuya app signals. Native call control remains unverified.
+
 ### Test coverage
 
 | Check | Evidence |
