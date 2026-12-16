@@ -8,9 +8,15 @@ Keep the linked **Doorbell picture** entry. After updating, restart Home Assista
 
 1. Open the Tuya camera directly and check live video. Then leave a Home Assistant dashboard open on each screen you want to test.
 2. Press the physical button once. Each connected dashboard with read access to the event, Ring sensor and camera should show **Incoming call** on the matching card or in the current dashboard. There must be exactly one enabled Tuya camera on the event’s device.
-3. Tap the alert to open video in place with incoming sound enabled. Your microphone stays off. Only **Talk** takes over from the answering service. **Mute** silences this screen. Close the player with **×**.
+3. Tap the alert to open video in place with incoming sound enabled. Your microphone stays off. Only **Talk** takes over from the answering service. **Mute** silences this screen. Choose **End call** to release this screen’s camera and microphone.
 
-An unopened alert expires after 30 seconds. An opened player stays open until dismissed or disconnected. The five-second Ring sensor works independently. Check the [walk-by test](devices.md) on your model. Suspended apps, locked phones and disconnected tabs can miss a ring. Past rings are never replayed.
+An unopened alert expires after 30 seconds. The five-second Ring sensor works independently. Check the [walk-by test](devices.md) on your model. Suspended apps, locked phones and disconnected tabs can miss a ring. Past rings are never replayed.
+
+## Connection status
+
+**Idle** means this screen has no open player. **Connected** means the player has a live feed. **In call** means the microphone is on. **Stop talking** releases the microphone and returns to viewing. **End call** closes both. Other screens and server features such as Audio Sentinel control their own connections.
+
+Switching tabs, hiding the app, leaving the dashboard or losing the HA connection closes the player. Returning to the tab does not reopen the camera. The player also closes after two minutes without interaction. During the final 15 seconds choose **Keep open** to extend it. Background sounds and speech cannot keep it open indefinitely.
 
 ## Check the door at any time
 
@@ -33,7 +39,9 @@ entity: camera.front_door
 
 If the original Tuya camera stalls, ends or shows only a preview, the player can use the matched go2rtc stream for receive-only playback. It checks the device match before connecting. Microphone access remains a separate user action.
 
-Open Home Assistant over HTTPS in a browser that supports the microphone. Use a user account with camera control permission. The microphone stays off until you choose **Talk**. Grant permission in that browser if prompted. Use **Stop talking** to release it. Hiding the page or closing the player also ends talk. Stopping Talk leaves incoming sound on unless you chose **Mute**.
+Open Home Assistant over HTTPS in a browser that supports the microphone. Use a user account with camera control permission. The microphone stays off until you choose **Talk**. Grant permission in that browser if prompted. Use **Stop talking** to release it. Hiding the page or closing the player also ends talk. After you stop talking, the player keeps your listening preference. It can take a moment to reconnect.
+
+With go2rtc the player closes its preview before opening one connection for Talk, listening and video. This avoids competing with an existing preview from the same screen. The microphone indicator uses local browser statistics where available. **Sending microphone sound** requires outgoing packets and nonzero input energy. If you see **No microphone sound detected**, check the selected phone input and microphone permission. **No outgoing audio packets** means the sender stalled. End the call before retrying.
 
 ### Native camera talk
 

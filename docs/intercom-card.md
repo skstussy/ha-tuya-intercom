@@ -32,6 +32,8 @@ actions:
 
 ## Storage and motion gallery
 
+The gallery holds Home Assistant snapshots. Tuya's [memory card playback API](https://developer.tuya.com/en/docs/app-development/ipc-key-sample-sd-playback?id=Kdmyzlv497uqo) uses a separate camera connection to query recording dates, time ranges and clips. The standard controls for the tested 83225EPC provide storage status and recording settings only. Use Tuya Smart to browse the SD recordings.
+
 Open **Recording & motion**. The card finds the built-in Tuya switches and selectors for the linked device, including renamed entities. Missing, disabled and inaccessible entities are hidden. Read-only or unavailable settings are disabled. The integration never formats the card.
 
 1. Enable **Motion alarm** to detect movement. This can trigger Tuya alerts. Adjust **Sensitivity** if available.
@@ -75,6 +77,8 @@ data:
 Administrators can select an English Wyoming pipeline and review messages on this card. Read the [setup and privacy guide](answering.md) before enabling automatic replies. Monitoring and automatic answering are independent.
 
 ## Audio Sentinel
+
+Sentinel requires continuous audio input from the doorbell. It runs on the HA server. **End call** releases this screen’s viewer. Use **Stop monitoring** to release Sentinel’s own stream. If calls fail while someone is watching, close live views on all screens and stop monitoring before checking a physical ring.
 
 **Listening · go2rtc** means Sentinel has classified audio from the matched go2rtc stream. **Listening · Tuya** means it is using the linked camera’s native RTSP feed. If both fail, Sentinel retries in 30 seconds. Check **Live view → Listen** for sound and confirm go2rtc can provide a compatible audio track over fragmented MP4. A working WebRTC video stream alone cannot confirm audio support. Browser microphone permission is unnecessary for monitoring.
 

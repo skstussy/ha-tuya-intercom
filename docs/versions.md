@@ -44,6 +44,10 @@ Listen and Talk appear over the video. A microphone meter shows outgoing activit
 
 Tap a pulsing alert to open inline video with incoming sound. New controls test chimes and speech through WebRTC. The motion gallery shows automatic capture status and the latest motion report separately.
 
+## 0.4.2
+
+Live view closes when hidden, on navigation, or after two minutes of inactivity. End call releases this player. Talk uses a single WebRTC connection on the dashboard and reports outgoing audio activity when supported.
+
 ### Test coverage
 
 | Check | Evidence |
@@ -53,6 +57,7 @@ Tap a pulsing alert to open inline video with incoming sound. New controls test 
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
 | Dashboard and permissions | Automated tests use simulated cameras and users. |
+| Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks for a generated 440 Hz tone in received PCMU audio frames, then checks microphone and connection release. It uses no physical doorbell. |
 | Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. Incoming audio and automated announcements still need physical verification. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

@@ -1,13 +1,13 @@
-# Tuya Intercom 0.4.1
+# Tuya Intercom 0.4.2
 
-**Incoming call** pulses on the dashboard for 30 seconds. Tap it to watch and listen in place. Only **Talk** requests the microphone and stops automatic answering. On-demand **Live view** starts muted.
+**End call** closes the camera and microphone on this screen. **Stop talking** returns to viewing. The card shows **Idle**, **Connected** or **In call**.
 
-**Motion gallery** shows **Auto on** or **Auto off** alongside the photo count. Check the latest motion report even if a photo failed. If you upgraded from 0.3.2, check **Save motion photos** once.
+Switching apps, changing dashboards or hiding the tab releases the live view. After two minutes without interaction, the player closes automatically. Choose **Keep open** during the final 15 seconds to extend the session.
 
-**Audio Sentinel** checks the doorbell’s incoming audio counters when a connection stalls. Some cameras advertise a microphone but supply no packets. The new diagnostics help identify this issue. They cannot recover a missing feed.
+**Talk** closes this screen’s preview before connecting to go2rtc. The player can now report a silent microphone or stalled outgoing packets. Hearing the voice at the physical speaker still needs confirmation.
 
-**Speaker** adds **WebRTC chime** and **Answering service** adds **Speak via WebRTC**. These manual tests use the browser’s Talk connection without opening its microphone. Short backend clips now have extra time to play. Keep automatic answering off until someone at the door can hear **Test voice at door** and you can hear them.
+Other viewers and Audio Sentinel run independently. For a test with the doorbell idle, close the camera everywhere and leave Sentinel and automatic answering off.
 
-Keep the linked entry and card. Update, restart Home Assistant and refresh each dashboard or reopen the companion app. Choose **Test call** to try the new alert on one screen.
+Keep the linked entry and card. Update, restart Home Assistant and refresh each dashboard or reopen the companion app.
 
-[Live view](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.1/docs/live-view.md) · [Motion and speaker checks](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.1/docs/intercom-card.md) · [Answering service](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.1/docs/answering.md)
+[Live view and Talk](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.2/docs/live-view.md) · [Storage and monitoring](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.2/docs/intercom-card.md)

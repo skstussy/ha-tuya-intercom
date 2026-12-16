@@ -46,7 +46,7 @@ window.WebSocket = class {
   constructor() { queueMicrotask(() => this.onopen()); }
   close() {}
 };
-window.RTCPeerConnection = class { close() {} };
+window.RTCPeerConnection = class { getTransceivers() {return [];} close() {} };
 </script>
 <script src="../custom_components/tuya_intercom/popup.js"></script>
 <script>
@@ -96,6 +96,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(v.talk.dataset.mic === "pending" && v.talkLabel.textContent === "Cancel", "pending permission is not an active mic");
   await settle();
   check(starts === 1 && v.talk.dataset.mic === "on", "explicit native talk");
+  check(v.status.textContent.startsWith("In call") && v.close.textContent.trim() === "End call", "live call status and hang up");
   v.close.click();
   check(!view() && stops === 1 && !dashboard.children.length, "closing releases native microphone and dashboard row");
   const card = document.createElement("tuya-intercom-card");
@@ -106,6 +107,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   await settle();
   check(card.shadowRoot.getElementById("storage").textContent.includes("No card detected"), "storage report");
   const field = card.$;
+  check(card.shadowRoot.querySelector(".idle").textContent === "Idle", "viewer at rest");
   sound(Date.now()-7975);
   check(!view() && !field("caption").hidden, "sound updates the card without opening video");
   await new Promise(resolve => setTimeout(resolve, 45));
@@ -184,7 +186,22 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   card.shadowRoot.getElementById("live").click();
   await settle();
   check(field("inline").contains(view()) && view().player.muted && view().talk.disabled, "manual view and no talk path");
-  view().close.click();
+  check(view().status.textContent.startsWith("Connected"), "visible connected state");
+  view().expires = Date.now() + 14000;
+  view().tick();
+  check(!view().idleWarning.hidden && view().remaining.textContent.includes("14s"), "idle warning");
+  view().keep.click();
+  check(view().idleWarning.hidden && view().expires > Date.now() + 110000, "keep open extends this screen");
+  view().expires = Date.now() - 1;
+  view().tick();
+  check(!view(), "idle expiration releases the player");
+  field("live").click();
+  await settle();
+  hass.panelUrl = "different";
+  hass.panels.different = {component_name:"lovelace"};
+  window.dispatchEvent(new Event("location-changed"));
+  check(!view(), "another Lovelace dashboard releases the camera");
+  hass.panelUrl = "door";
   route = {allowed: true, stream: "renamed"};
   ring(eventData);
   check(field("inline").contains(banner().host) && !view(), "card receives real call");
@@ -235,13 +252,15 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
     }
     close() {}
   };
+  const peers = new Set();
   window.RTCPeerConnection = class {
+    constructor() { this.track = video.clone(); peers.add(this); }
     addTransceiver(track, options) { return {currentDirection:options.direction}; }
-    getTransceivers() { return [{currentDirection:"recvonly",receiver:{track:video}}]; }
+    getTransceivers() { return [{currentDirection:"recvonly",receiver:{track:this.track}}]; }
     async createOffer() { return {sdp:"example"}; }
     async setLocalDescription(offer) { this.localDescription = offer; }
     async setRemoteDescription() { this.connectionState = "connected"; this.onconnectionstatechange(); }
-    close() {}
+    close() { peers.delete(this); }
   };
   openCall();
   await settle();
@@ -255,6 +274,22 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   permission({getTracks:()=>[mic], getAudioTracks:()=>[mic]});
   await settle();
   check(signaled && mic.enabled && view().remote, "simulated WebRTC session");
+  check(!view().player && peers.size === 1, "Talk replaces the preview");
+  const call = view().call;
+  let sentPackets = 6, inputEnergy = 0.012;
+  call.peer.getStats = async () => [
+    {type:"outbound-rtp",kind:"audio",packetsSent:sentPackets},
+    {type:"media-source",kind:"audio",totalAudioEnergy:inputEnergy}
+  ];
+  await view().checkTalk();
+  check(view().note.textContent === "Sending microphone sound", "distinguish active microphone input");
+  call.lastInput = Date.now() - 7000;
+  sentPackets++;
+  await view().checkTalk();
+  check(view().note.textContent.includes("No microphone sound"), "silent input despite packets");
+  call.lastSent = Date.now() - 7000;
+  await view().checkTalk();
+  check(view().note.textContent.includes("No outgoing audio"), "stalled outgoing packets");
   if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
     meterFrame(100);
     check(!view().meter.hidden && meterSamples === 1 && view().meter.style.getPropertyValue("--level") === "0.5", "outgoing level follows track");
@@ -288,7 +323,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   const preview = view().preview;
   view().close.click();
   check(preview.signal.aborted, "preview peer closes on dismissal");
-  const synthetic = video.clone();
+  let synthetic = video.clone();
   let sent = false;
   const castActions = [];
   window.AudioContext = class {
@@ -318,10 +353,39 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
     if (msg.action === "browser_voice") chimeRequest = msg;
     return sendVoice(msg);
   };
+  synthetic = video.clone();
   await card.speak(true);
   await settle();
-  check(chimeRequest?.chime && !chimeRequest.pipeline && !chimeRequest.message && rawMic === requests, "WebRTC chime is independent of microphone and TTS");
+  check(card.cast && chimeRequest?.chime && !chimeRequest.pipeline && !chimeRequest.message && rawMic === requests, "WebRTC chime is independent of microphone and TTS");
   field("castChime").click();
+  check(!peers.size && video.readyState === "live", "all peers closed independently");
+  hass.callWS = originalWS;
+  openCall();
+  await settle();
+  view().player.emit("camera-stream-status-changed", {disconnected:true});
+  await settle();
+  const prior = view().preview;
+  check(peers.size === 1 && prior.peer, "one receive peer");
+  view().talk.click();
+  await settle();
+  check(prior.signal.aborted && prior.peer.track.readyState === "ended" && peers.size === 1, "release prior peer before talking");
+  const input = video.clone();
+  permission({getTracks:()=>[input],getAudioTracks:()=>[input]});
+  await settle();
+  check(view().call.live && peers.size === 1, "only the call owns a connection");
+  Object.defineProperty(document, "hidden", {configurable:true, value:true});
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settle();
+  check(!view() && input.readyState === "ended" && !peers.size, "background releases mic, video and Talk without restarting a preview");
+  delete document.hidden;
+  document.dispatchEvent(new Event("visibilitychange"));
+  check(!view() && !peers.size, "foreground never resumes old sessions");
+  openCall();
+  await settle();
+  view().player.emit("camera-stream-status-changed", {disconnected:true});
+  await settle();
+  window.dispatchEvent(new Event("pagehide"));
+  check(!view() && !peers.size, "pagehide releases preview");
   window.AudioContext = realAudio;
   hass.callWS = originalWS;
   video.stop();

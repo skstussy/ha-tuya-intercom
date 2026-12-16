@@ -1,0 +1,146 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Talk · local WebRTC loopback</title>
+<output>Running</output><home-assistant></home-assistant>
+<script>
+// Two in-browser peers, no STUN server, physical microphone or speaker.
+const report = document.querySelector("output");
+const root = document.querySelector("home-assistant");
+const dom = root.attachShadow({mode:"open"});
+const camera = "camera.front";
+const commands = [];
+const hass = root.hass = {
+  panelUrl:"test", panels:{test:{component_name:"lovelace"}},
+  states:{[camera]:{state:"idle", attributes:{friendly_name:"Local test"}}},
+  connection:{connected:true, async subscribeMessage(){return () => Promise.resolve();}},
+  hassUrl:path => "https://example.invalid" + path,
+  async callWS(msg) {
+    if (msg.type === "auth/sign_path") return {path:msg.path};
+    if (msg.type === "tuya_intercom/talk_route") return {allowed:true,stream:"front"};
+    commands.push(msg.action);
+    return {storage:{state:"Ready"},images:[],sounds:[],selected:[],sentinel:"Off"};
+  }
+};
+customElements.define("ha-camera-stream", class extends HTMLElement {
+  connectedCallback() {
+    this.dispatchEvent(new CustomEvent("camera-stream-status-changed",{detail:{disconnected:true}}));
+  }
+});
+const canvas = document.createElement("canvas");
+const paint = canvas.getContext("2d");
+const timer = setInterval(()=>paint.fillRect(0,0,16,16),50);
+const cameraTrack = canvas.captureStream(15).getVideoTracks()[0];
+const context = new AudioContext();
+const tone = context.createOscillator();
+tone.frequency.value = 440;
+const audio = context.createMediaStreamDestination();
+tone.connect(audio);
+tone.start();
+Object.defineProperty(navigator, "mediaDevices", {value: {
+  async getUserMedia(){return audio.stream;}
+}});
+let connections = 0, peak = 0, door, failure, audibleFrames = 0;
+window.WebSocket = class {
+  constructor() {
+    peak = Math.max(peak, ++connections);
+    this.pc = door = new RTCPeerConnection({iceServers:[], encodedInsertableStreams:true});
+    this.pc.ontrack = ({receiver, track}) => {
+      if (track.kind !== "audio") return;
+      this.sink = document.createElement("audio");
+      this.sink.volume = 0;
+      this.sink.srcObject = new MediaStream([track]);
+      this.sink.play().catch(e=>{failure=e;});
+      // Inspect the synthetic G.711 bytes directly. A muted playout sink can
+      // report zero energy even for valid PCMU. No audio output is needed.
+      const {readable} = receiver.createEncodedStreams();
+      readable.pipeTo(new WritableStream({write(frame) {
+        const bytes = new Uint8Array(frame.data);
+        // PCMU at 8 kHz has 160 samples in 20 ms. A 440 Hz tone crosses
+        // zero 17 or 18 times in that interval. The high bit carries sign.
+        let changes = 0;
+        for (let i=1;i<bytes.length;i++) if ((bytes[i]^bytes[i-1]) & 128) changes++;
+        if (bytes.length===160 && changes>=16 && changes<=19 && new Set(bytes).size>8) audibleFrames++;
+      }})).catch(e=>{if (this.readyState===1) failure=e;});
+    };
+    this.readyState = 1;
+    this.queue = Promise.resolve();
+    queueMicrotask(()=>this.onopen());
+  }
+  static OPEN = 1;
+  send(json) {
+    this.queue = this.queue.then(async()=>{
+      const pc = this.pc, {type,value} = JSON.parse(json);
+      if (this.readyState !== 1) return;
+      if (type === "webrtc/candidate") {
+        if (value) await pc.addIceCandidate({candidate:value,sdpMid:"0"});
+        return;
+      }
+      await pc.setRemoteDescription({type:"offer",sdp:value});
+      const sendVoice = pc.getTransceivers().length === 3;
+      for (const [i,t] of pc.getTransceivers().entries()) {
+        if (t.receiver.track.kind === "video") {
+          await t.sender.replaceTrack(cameraTrack);
+          t.direction = "sendonly";
+        } else if (sendVoice && i === 0) {
+          t.direction = "recvonly";
+          t.setCodecPreferences(RTCRtpReceiver.getCapabilities("audio").codecs.filter(c=>c.mimeType==="audio/PCMU"));
+        } else t.direction = "inactive";
+      }
+      pc.onicecandidate = e=>{
+        if (e.candidate) this.onmessage({data:JSON.stringify({type:"webrtc/candidate",value:e.candidate.candidate})});
+      };
+      await pc.setLocalDescription(await pc.createAnswer());
+      await this.onmessage({data:JSON.stringify({type:"webrtc/answer",value:pc.localDescription.sdp})});
+    }).catch(e=>{if (this.readyState===1) failure=e;});
+  }
+  close() {
+    if (this.sink) this.sink.srcObject = null;
+    --connections;
+    this.readyState = 3;
+    this.pc.close();
+  }
+};
+</script>
+<script src="../custom_components/tuya_intercom/popup.js"></script>
+<script>
+async function waitFor(test, stage) {
+  for(let i=0;i<160;i++) {
+    if (failure) throw failure;
+    if (await test()) return;
+    await new Promise(resolve=>setTimeout(resolve, 50));
+  }
+  throw Error(stage);
+}
+(async()=>{
+  const card = document.createElement("tuya-intercom-card");
+  card.setConfig({entity:camera});
+  card.hass = hass;
+  dom.append(card);
+  card.$("live").click();
+  const view = card.$("inline").firstElementChild;
+  await waitFor(()=>view.preview?.peer?.connectionState === "connected","preview connection");
+  view.talk.click();
+  await waitFor(()=>view.call?.live, "Talk connection");
+  let count;
+  await waitFor(async()=>{
+    const stats = await door.getStats();
+    const inbound = [...stats.values()].find(s=>s.type==="inbound-rtp" && s.kind==="audio");
+    count = inbound?.packetsReceived;
+    const sender = await view.call.peer.getStats();
+    const out = [...sender.values()].find(s=>s.type==="outbound-rtp" && s.kind==="audio");
+    return count > 20 && audibleFrames > 15 && sender.get(out?.codecId)?.mimeType==="audio/PCMU";
+  }, "PCMU tone at receiver");
+  await view.checkTalk();
+  const label = view.note.textContent;
+  view.close.click();
+  if (peak !== 1 || connections || !commands.includes("end") ||
+      audio.stream.getAudioTracks()[0].readyState !== "ended") throw Error("release");
+  report.textContent = "PASS · PCMU · " + audibleFrames + " tone frames / " + count + " packets · " + label;
+})().catch(e=>report.textContent="FAIL · "+e.message).finally(()=>{
+  clearInterval(timer);
+  cameraTrack.stop();
+  tone.stop();
+  context.close();
+  console.log("TALK_TEST",report.textContent);
+});
+</script>

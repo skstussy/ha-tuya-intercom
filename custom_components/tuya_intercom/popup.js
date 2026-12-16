@@ -14,6 +14,8 @@
   };
   let active, connection, unsubscribe;
   let broadcast;
+  const idleLimit = 120000;
+  const viewPath = () => [current()?.panelUrl, location.pathname].join("|");
   // Per dashboard session only. No images, identifiers or history go to storage.
   const lastRings = new Map();
   const captions = new Set();
@@ -78,6 +80,7 @@
     signal.addEventListener("abort", () => {
       clearTimeout(timer);
       microphone?.getTracks().forEach(track => track.stop());
+      peer.getTransceivers().forEach(t => t.receiver?.track?.stop());
       peer.close();
       socket?.close();
     }, { once: true });
@@ -115,13 +118,17 @@
       try {
         let track, outbound;
         if (talk) {
-          microphone = talk === true ? await navigator.mediaDevices.getUserMedia({ audio: true }) : talk.stream;
+          microphone = talk === true ? await navigator.mediaDevices.getUserMedia({
+            audio: { channelCount: { ideal: 1 }, autoGainControl: { ideal: true } }
+          }) : talk.stream;
           if (signal.aborted) {
             microphone.getTracks().forEach(track => track.stop());
             return;
           }
           [track] = microphone.getAudioTracks();
+          if (!track || track.readyState === "ended") return fail({name:"NotReadableError"});
           track.enabled = false;
+          if (talk === true && track.kind === "audio" && "contentHint" in track) track.contentHint = "speech";
           track.onended = fail;
           outbound = peer.addTransceiver(track, { direction: "sendonly" });
         }
@@ -166,7 +173,12 @@
         min-height:44px;border-radius:24px;cursor:pointer}
       button:focus-visible{outline:3px solid white}
       button:disabled{opacity:.58;cursor:default}
-      #close{font-size:24px;padding:0;width:44px}
+      #close{display:flex;align-items:center;gap:6px;padding:0 13px;background:#b82740;
+        color:#fff;font-size:14px;font-weight:650;white-space:nowrap}
+      #close svg{width:19px;height:19px;fill:currentColor}
+      #idleWarning{display:flex;align-items:center;justify-content:space-between;gap:8px;
+        color:#ffde9d;background:#35291d;padding:6px 12px;font-size:13px}
+      #keep{font-size:13px;background:#ffe0a2;color:#302009;white-space:nowrap}
       .stage{position:relative;isolation:isolate;background:#05090c}
       #view{position:relative;z-index:0;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:139px;overflow:hidden}
       ha-camera-stream,video{display:block;width:100%;max-height:58dvh;object-fit:contain}
@@ -212,7 +224,8 @@
     </style>
     <section class="viewer" aria-labelledby="title">
       <header><img src="/tuya_intercom/icon.png" alt=""><div><h2 id="title"></h2><small id="status"></small></div>
-        <button id="close" aria-label="Close live view">×</button></header>
+        <button id="close" title="Release the camera and microphone on this screen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7c-4.5 0-8.7 1.7-11.7 4.8a1 1 0 0 0 0 1.4l3 3a1 1 0 0 0 1.4 0c1-1 2-1.7 3.3-2.2v-3.4a15 15 0 0 1 8 0V14c1.3.5 2.3 1.2 3.3 2.2a1 1 0 0 0 1.4 0l3-3a1 1 0 0 0 0-1.4A16.4 16.4 0 0 0 12 7Z"/></svg>End call</button></header>
       <div class="stage">
         <div id="view"></div>
         <tuya-sound-caption id="caption"></tuya-sound-caption>
@@ -236,6 +249,7 @@
         <button id="retry" hidden>Retry video</button>
       </footer>
       <div id="incomingAudio" role="status" style="padding:0 16px 10px;font-size:13px;color:#99e7f6" hidden></div>
+      <div id="idleWarning" hidden><span id="remaining"></span><button id="keep">Keep open</button></div>
     </section>`;
 
   class LiveView extends HTMLElement {
@@ -244,6 +258,12 @@
       this.attachShadow({ mode: "open" }).append(template.content.cloneNode(true));
       for (const element of this.shadowRoot.querySelectorAll("[id]")) this[element.id === "title" ? "heading" : element.id] = element;
       this.close.onclick = () => this.dismiss();
+      for (const event of ["pointerdown", "keydown", "click"]) {
+        this.addEventListener(event, () => {
+          this.expires = Date.now() + idleLimit;
+          this.idleWarning.hidden = true;
+        }, true);
+      }
       this.addEventListener("keydown", e => { if (e.key === "Escape") this.dismiss(); });
       this.listen.onclick = () => {
         this.explicitMute = !this.muted;
@@ -256,6 +276,8 @@
 
     open(camera, listen) {
       this.camera = camera;
+      this.path = viewPath();
+      this.expires = Date.now() + idleLimit;
       this.muted = !listen;
       if (listen) this.prepareOutput();
       this.heading.textContent = current().states[camera].attributes.friendly_name || camera;
@@ -274,15 +296,31 @@
     }
 
     tick() {
-      this.status.textContent = this.playback || "Connecting…";
-      this.status.classList.toggle("live", /^(Live|WebRTC|Video only)/.test(this.playback || ""));
+      if (!this.isConnected) return;
+      const seconds = Math.ceil((this.expires - Date.now()) / 1000);
+      if (seconds <= 0) return this.dismiss();
+      this.idleWarning.hidden = seconds > 15;
+      if (seconds <= 15) this.remaining.textContent = "Closing in " + seconds + "s";
+      this.updateStatus();
       this.checkAudio();
+      this.checkTalk();
       const report = this.ringReport;
       if (report && this.playback) report.result = this.playback;
     }
 
-    async load() {
-      this.stop();
+    updateStatus() {
+      const connected = /^(Live|WebRTC|Video only|Camera)/.test(this.playback || "");
+      const label = this.call?.live ? "In call" : this.call ? "Connecting microphone…" :
+        connected ? "Connected" : (this.playback || "Connecting…");
+      const detail = this.playback === "Live · WebRTC" ? " · WebRTC" :
+        this.playback === "Video only" ? " · Video only" : "";
+      const text = label + (this.call && !this.call.live ? "" : detail);
+      if (this.status.textContent !== text) this.status.textContent = text;
+      this.status.classList.toggle("live", connected || !!this.call?.live);
+    }
+
+    async load(preferBridge = false) {
+      if (this.call) return;
       this.disconnectOutput();
       this.cancelPreview();
       this.audioPeer = null;
@@ -301,6 +339,7 @@
       this.controls();
       clearTimeout(this.watchdog);
       const attempt = this.attempt = Symbol();
+      if (preferBridge && this.route?.stream) return this.fallback();
       try {
         if (!customElements.get("ha-camera-stream")) {
           const helpers = await window.loadCardHelpers();
@@ -316,10 +355,12 @@
         Object.assign(player, { hass, stateObj: state, muted: this.muted, controls: false,
           fitMode: "contain", aspectRatio: 16 / 9 });
         player.addEventListener("camera-capabilities-changed", e => {
+          if (this.player !== player) return;
           this.capable = !!e.detail.capabilities?.two_way_audio;
           this.controls();
         });
         player.addEventListener("stream-type-changed", e => {
+          if (this.player !== player) return;
           this.streamType = e.detail.type;
           if (this.call?.native && this.streamType !== "web_rtc") this.stop();
           this.controls();
@@ -515,11 +556,49 @@
       });
     }
 
+    async checkTalk() {
+      const session = this.call;
+      if (!session?.live || session.checking) return;
+      if (session.track?.muted) {
+        this.note.textContent = "Microphone interrupted · Check the phone’s audio input";
+        return;
+      }
+      if (!session.peer?.getStats) return;
+      session.checking = true;
+      try {
+        const stats = await session.peer.getStats();
+        if (session !== this.call || session.signal.aborted) return;
+        let packets = 0, measured = false, energy = 0;
+        stats.forEach(stat => {
+          if ((stat.kind || stat.mediaType) !== "audio") return;
+          if (stat.type === "outbound-rtp") packets += stat.packetsSent || 0;
+          if (stat.type === "media-source" && Number.isFinite(stat.totalAudioEnergy)) {
+            measured = true;
+            energy += stat.totalAudioEnergy;
+          }
+        });
+        const now = Date.now();
+        if (packets > session.sent) session.lastSent = now;
+        if (energy > session.energy) session.lastInput = now;
+        session.sent = packets;
+        session.energy = energy;
+        const label = now - session.lastSent > 4500 ? "No outgoing audio packets · Stop and retry Talk" :
+          measured && now - session.lastInput > 5000 ? "No microphone sound detected · Check your input" :
+          packets && measured && energy > 0 ? "Sending microphone sound" :
+          packets ? "Sending audio packets" : "Microphone on";
+        if (this.note.textContent !== label) this.note.textContent = label;
+      } catch { /* Some browsers expose only microphone permission state. */ }
+      finally { session.checking = false; }
+    }
+
     micOn(track) {
       const session = this.call;
       if (!session || session.signal.aborted || session.live) return;
       session.live = true;
-      this.note.textContent = "Microphone on · Speaking to the door";
+      session.track = track;
+      session.sent = session.energy = 0;
+      session.lastInput = session.lastSent = Date.now();
+      this.note.textContent = "Microphone on";
       this.controls();
       // Analyse the existing outbound track only. Never route it to the speakers.
       if (!track || !session.context || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -547,6 +626,7 @@
       } catch { /* Browsers without analyser support still show the active mic. */ }
     }
     controls() {
+      this.updateStatus();
       const active = !!this.call;
       this.talk.dataset.mic = this.call?.live ? "on" : active ? "pending" : "off";
       this.talk.setAttribute("aria-pressed", String(!!this.call?.live));
@@ -576,12 +656,26 @@
       return this.capable && this.streamType === "web_rtc" && !!this.player?.toggleMicrophone;
     }
 
+    releasePlayer() {
+      this.attempt = null;
+      clearTimeout(this.watchdog);
+      this.cancelPreview();
+      this.disconnectOutput();
+      this.audioPeer = null;
+      this.audioMessage("");
+      const old = this.player;
+      this.player = null;
+      if (old?.tagName === "VIDEO") old.srcObject = null;
+      old?.remove();
+    }
+
     async start() {
       if (this.talk.disabled || document.hidden || !this.isConnected || this.call) return;
       broadcast?.abort();
       if (this.muted && !this.explicitMute && !this.listen.disabled) this.sound(false);
       const session = this.call = new AbortController();
       session.native = this.nativeTalk;
+      session.owner = current()?.connection;
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches && window.AudioContext) {
         try {
           session.context = new AudioContext();
@@ -613,7 +707,9 @@
         const renew = setInterval(() => command(this.camera, "talk").catch(fail), 5000);
         session.signal.addEventListener("abort", () => clearInterval(renew), { once: true });
         if (session.native) {
-          await this.player.toggleMicrophone();
+          const player = this.player;
+          await player.toggleMicrophone();
+          if (session.signal.aborted) player.microphoneTrack?.stop();
           return;
         }
         // Recheck the exact device association immediately before opening a microphone.
@@ -621,15 +717,20 @@
         if (session.signal.aborted) return;
         if (!latest.allowed || !latest.stream || latest.stream !== this.route.stream)
           return fail({name: "RouteChanged"});
+        // A second viewer can keep a Tuya session open in receive-only mode.
+        // Replace our viewer with one peer carrying video, listening and Talk.
+        session.wasBridge = !!this.preview;
+        session.replaced = true;
+        this.releasePlayer();
+        this.retry.hidden = true;
+        this.listen.disabled = true;
+        this.playback = "Connecting WebRTC…";
         await bridge(current(), latest.stream, session.signal, (stream, track, peer) => {
           if (session.signal.aborted) return;
           if (document.hidden || !this.isConnected) return this.stop();
           this.remote = document.createElement("video");
           Object.assign(this.remote, { autoplay: true, muted: this.muted, playsInline: true, srcObject: stream });
-          if (this.player) {
-            this.player.muted = true;
-            this.player.hidden = true;
-          }
+          session.peer = peer;
           clearTimeout(this.watchdog);
           this.retry.hidden = true;
           this.listen.disabled = !stream.getAudioTracks().length;
@@ -646,24 +747,20 @@
       if (!call) return;
       this.call = null;
       call.abort();
-      if (current()?.connection === connection) command(this.camera, "end").catch(() => {});
+      if (current()?.connection === call.owner) command(this.camera, "end").catch(() => {});
       if (call.native) {
-        this.player.microphoneTrack?.stop();
-        // Removing the player cancels any pending browser permission request too.
-        this.player.remove();
-        if (this.isConnected) this.load();
+        this.player?.microphoneTrack?.stop();
+        this.releasePlayer();
       }
       if (this.remote) {
         this.remote.srcObject = null;
         this.remote.remove();
         this.remote = null;
-        if (this.player) this.player.hidden = false;
-        if (this.isConnected) {
-          if (this.preview?.peer?.connectionState === "connected" && this.player?.srcObject) {
-            this.useAudio(this.preview.peer, this.player.srcObject);
-          } else this.load();
-        }
+        this.audioPeer = null;
+        this.disconnectOutput();
       }
+      if ((call.native || call.replaced) && this.isConnected && !document.hidden &&
+          this.path === viewPath() && call.owner === current()?.connection) this.load(call.wasBridge);
       this.controls();
     }
 
@@ -672,13 +769,10 @@
     }
 
     disconnectedCallback() {
-      clearTimeout(this.watchdog);
-      clearTimeout(this.fallbackTimer);
-      this.disconnectOutput();
+      this.stop();
+      this.releasePlayer();
       this.outputContext?.close().catch(() => {});
       this.outputContext = null;
-      this.cancelPreview();
-      this.stop();
       this.view.replaceChildren();
       if (active === this) active = undefined;
       this.hostSlot?.refresh?.();
@@ -731,7 +825,7 @@
   }
 
   function openInline(camera, slot, listen, report) {
-    if (!slot.isConnected || !current()?.states?.[camera] || !camera.startsWith("camera.") || !dashboard(current())) return;
+    if (document.hidden || !slot.isConnected || !current()?.states?.[camera] || !camera.startsWith("camera.") || !dashboard(current())) return;
     clearCall(camera, "Opened", pending.get(camera)?.slot === slot);
     if (active?.camera === camera && active.parentNode === slot) return;
     active?.dismiss();
@@ -796,14 +890,14 @@
   }
   function sync() {
     const hass = current();
-    if (broadcast && (connection !== hass?.connection || !dashboard(hass) || hass.connection?.connected === false))
+    if (broadcast && (document.hidden || broadcast.path !== viewPath() || connection !== hass?.connection || !dashboard(hass) || hass.connection?.connected === false))
       broadcast.abort();
     for (const [camera, call] of pending) {
       if (connection !== hass?.connection || hass?.connection?.connected === false ||
           !hass?.states?.[camera] || (call.sensor && !hass.states[call.sensor]) ||
           !dashboard(hass) || !call.banner.isConnected) clearCall(camera, "Missed call");
     }
-    if (active && (connection !== hass?.connection || !hass?.states?.[active.camera] ||
+    if (active && (document.hidden || active.path !== viewPath() || connection !== hass?.connection || !hass?.states?.[active.camera] ||
         !dashboard(hass) || hass.connection?.connected === false)) active.dismiss();
     active?.tick();
     if (connection === hass?.connection) return;
@@ -835,14 +929,9 @@
     active?.dismiss();
     for (const camera of pending.keys()) clearCall(camera, "Missed call");
   });
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) broadcast?.abort();
-    if (document.hidden && active) {
-      active.sound(true);
-      active.stop();
-    }
-    sync();
-  });
+  document.addEventListener("visibilitychange", sync);
+  window.addEventListener("location-changed", sync);
+  window.addEventListener("popstate", sync);
   setInterval(sync, 1000);
   sync();
 
@@ -888,6 +977,9 @@
           .identity,.actions,.row,.bar,.pair{display:flex;align-items:center;gap:10px}
           .identity img{width:54px;height:54px;object-fit:contain}
           .identity div{flex:1;min-width:0}
+          .idle{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:18px;
+            color:#d5e7f0;background:#ffffff10;font-size:13px;font-weight:600}
+          .idle::before{content:"";width:7px;height:7px;border-radius:50%;background:#a5bece}
           strong{font-size:21px;line-height:1.2;display:block;overflow-wrap:anywhere;letter-spacing:-.35px}
           .hero small{color:#bfdae7;display:block;margin-top:5px}
           .actions{margin-top:16px;display:grid;grid-template-columns:1.2fr 1fr}
@@ -956,6 +1048,7 @@
             <div class="identity">
               <img src="/tuya_intercom/icon.png" alt="">
               <div><strong id="name"></strong><small id="storage">Checking storage…</small></div>
+              <span class="idle" title="Live view on this screen is closed">Idle</span>
             </div>
             <div class="actions">
               <button id="live"><ha-icon icon="mdi:video-outline"></ha-icon>Live view</button>
@@ -1245,6 +1338,7 @@
         return;
       }
       const session = broadcast = this.cast = new AbortController();
+      session.path = viewPath();
       const signal = session.signal;
       let context, source, destination, renew, finish, reserved = false;
       const complete = message => {
