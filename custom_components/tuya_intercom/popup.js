@@ -733,6 +733,14 @@
           label{display:flex;gap:6px;align-items:center}
           #labels input{min-height:22px}
           #announceText{flex:1;min-width:140px}
+          #answering label{display:grid;width:100%;font-size:13px;font-weight:600;min-width:0}
+          #answering :is(input,select,audio){width:100%;min-width:0;font-weight:400}
+          #answering audio{height:42px}
+          #answering .bar{margin-top:10px}
+          #answerSave{background:#12687c;color:white}
+          #mailDelete{background:transparent;color:var(--error-color)}
+          #mailbox{width:100%;min-width:0;padding:0}
+          #answerError:not(:empty){color:var(--error-color)}
           #error:not(:empty){display:block;padding:12px 18px;color:var(--error-color)}
           @media (hover:hover){button:not(:disabled):hover{filter:brightness(1.1)}summary:hover{color:var(--primary-color)}}
           [hidden]{display:none!important}
@@ -792,6 +800,26 @@
               </section>
             </section>
           </details>
+          <details id="answering" hidden>
+            <summary><ha-icon icon="mdi:voicemail"></ha-icon>Answering service<span id="answerState"></span></summary>
+            <section>
+              <p id="answerInfo" role="status"></p>
+              <label>Local voice pipeline<select id="pipeline"></select></label>
+              <label>Public delivery instructions (optional)
+                <input id="delivery" maxlength="160" placeholder="Leave blank to offer voicemail">
+              </label>
+              <p>Answers after 20 seconds. Talk takes over. Visitors can ask about deliveries, contacting the owner, time and date. Never enter access codes or private details.</p>
+              <div class="pair"><button id="answerSave">Enable</button><button id="answerOff" hidden>Turn off</button></div>
+              <div class="bar split">Private voicemail<small id="mailCount"></small></div>
+              <p>HA keeps the latest 10 messages for administrators. Each can be up to 30 seconds long.</p>
+              <section id="mailbox" hidden>
+                <label>Message<select id="mailList"></select></label>
+                <div class="pair"><button id="mailLoad">Load message</button><button id="mailDelete">Delete</button></div>
+                <audio id="mailAudio" controls preload="none" hidden></audio>
+              </section>
+              <p id="answerError" role="alert"></p>
+            </section>
+          </details>
           <details>
             <summary><ha-icon icon="mdi:waveform"></ha-icon>Audio Sentinel<span id="sentinel"></span></summary>
             <section>
@@ -815,6 +843,20 @@
       el("newer").onclick = () => this.photo(-1);
       el("capture").onclick = () => this.fetch("capture", { enabled: !this.data.saving });
       el("snapshot").onclick = () => this.fetch("snapshot");
+      el("answerSave").onclick = () => {
+        const pipeline = el("pipeline").value;
+        if (!pipeline || !window.confirm("Enable automatic answering after 20 seconds? Verify your Wyoming speech services run locally and the greeting is audible. Visitors can hear your delivery instructions. After a recording notice, requested messages are kept in HA and may be included in backups. This setting survives restarts.")) return;
+        this.fetch("answer", {enabled:true, pipeline, delivery:el("delivery").value.trim()});
+      };
+      el("answerOff").onclick = () => this.fetch("answer", {enabled:false, delivery:this.data.answer.delivery});
+      el("mailList").onchange = () => this.dropAudio();
+      el("answering").ontoggle = () => { if (!el("answering").open) this.dropAudio(); };
+      el("mailLoad").onclick = () => this.loadMessage();
+      el("mailDelete").onclick = () => {
+        if (!window.confirm("Permanently delete this voice message from Home Assistant?")) return;
+        this.dropAudio();
+        this.fetch("delete_mail", {timestamp:Number(el("mailList").value)});
+      };
       for (const key of ["motion_switch","motion_record","record_switch"])
         el(key).onclick = () => this.setting(key);
       for (const key of Object.keys(settingLabels))
@@ -843,6 +885,7 @@
     }
     disconnectedCallback() {
       clearInterval(this.timer);
+      this.dropAudio();
       this.version++;
       this.pendingAction = this.pendingSetting = null;
       this.$("photo")?.removeAttribute("src");
@@ -962,6 +1005,75 @@
         }
       }
     }
+    dropAudio() {
+      const audio = this.$("mailAudio");
+      this.mailToken = null;
+      if (audio?.hasAttribute("src")) {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+        audio.hidden = true;
+      }
+    }
+    async loadMessage() {
+      this.dropAudio();
+      const token = this.mailToken = Symbol(), el = this.$;
+      const timestamp = Number(el("mailList").value);
+      el("answerError").textContent = "";
+      try {
+        const item = await command(this.camera, "mail", {timestamp});
+        if (token !== this.mailToken || !this.isConnected || !el("answering").open) return;
+        if (!item?.wav || item.time !== timestamp) throw Error();
+        el("mailAudio").src = "data:audio/wav;base64," + item.wav;
+        el("mailAudio").hidden = false;
+      } catch {
+        if (this.mailToken === token) el("answerError").textContent = "Message unavailable.";
+      }
+    }
+    answering(data) {
+      const el = this.$, service = data?.admin && data.answer;
+      el("answering").hidden = !service;
+      if (!service) {
+        this.dropAudio();
+        el("delivery").value = "";
+        el("pipeline").replaceChildren();
+        el("mailList").replaceChildren();
+        delete el("pipeline").dataset.key;
+        delete el("mailList").dataset.key;
+        return;
+      }
+      const {pipeline, choices, messages, delivery, status} = service;
+      const enabled = !!pipeline;
+      const voice = el("pipeline"), list = el("mailList");
+      const key = JSON.stringify([choices,pipeline,delivery]);
+      if (key !== voice.dataset.key) {
+        voice.dataset.key = key;
+        const options = Object.entries(choices).map(([id, name]) => new Option(name, id));
+        voice.replaceChildren(...options);
+        if (!options.length) voice.add(new Option("No local pipeline available",""));
+        voice.value = choices[pipeline] ? pipeline : options.find(o => /jarvis/i.test(o.text))?.value || options[0]?.value || "";
+        el("delivery").value = delivery;
+      }
+      const available = !!voice.value && !!data.speaker && !["unknown","unavailable",undefined].includes(this._hass.states[data.speaker]?.state);
+      el("answerState").textContent = (enabled ? "On" : "Off") + (messages.length ? " · " + messages.length + " saved" : "");
+      el("answerInfo").textContent = !voice.value ? "Choose English Wyoming speech recognition and speech synthesis in HA Voice assistants." :
+        !available ? "Connect the doorbell speaker before enabling." :
+        enabled && !choices[pipeline] ? "The saved pipeline is missing. Choose a replacement." :
+        enabled ? status : "Check the doorbell speaker before enabling automatic replies.";
+      el("answerSave").textContent = enabled ? "Save changes" : "Enable";
+      el("answerSave").disabled = !available;
+      el("answerOff").hidden = !enabled;
+      el("mailCount").textContent = messages.length + " of 10";
+      el("mailbox").hidden = !messages.length;
+      const stamps = JSON.stringify(messages);
+      if (list.dataset.key !== stamps) {
+        list.dataset.key = stamps;
+        const before = list.value;
+        list.replaceChildren(...messages.map(m => new Option(new Date(m.time*1000).toLocaleString() + " · " + m.seconds + " s", m.time)));
+        if (messages.some(m => String(m.time) === before)) list.value = before;
+        else this.dropAudio();
+      }
+    }
     async service(domain, action, values = {}) {
       try {
         this.$("error").textContent = "";
@@ -991,6 +1103,8 @@
         const data = await command(this.camera, action, fields);
         if (this.version !== version || !this.isConnected) return;
         this.data = data;
+        this.answering(data);
+        if (action === "answer" || action === "delete_mail") el("answerError").textContent = "";
         if (action !== "status") el("error").textContent = "";
         const { storage, images, last } = data;
         if (!data.monitoring) el("caption").clear();
@@ -1052,10 +1166,13 @@
           el("photo").removeAttribute("src");
           this.stamp = null;
           this.data = null;
+          this.answering(null);
           for (const id of ["player","monitorSettings","browse","photo","usage"]) el(id).hidden = true;
           for (const id of ["motionState","motionTip","recordTip","space","photosInfo","count","speaker","sentinel","detection"]) el(id).textContent = "";
           for (const input of this.shadowRoot.querySelectorAll("#record .row, #photos .row")) input.hidden = true;
           el("snapshot").hidden = el("clear").hidden = true;
+        } else if (action === "answer" || action === "delete_mail") {
+          el("answerError").textContent = "Change failed. Check speaker, pipeline and access.";
         } else el("error").textContent = action === "snapshot" ?
           "Photo unavailable. Wait 10 seconds and check the camera." : "Action unavailable. Check doorbell access.";
       } finally {

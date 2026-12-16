@@ -15,6 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.storage import Store
 
+from .answer import Attendant
 from .audio_model import SOUNDS
 from .const import CONF_SOURCE, DOMAIN
 from .monitor import Sentinel
@@ -58,6 +59,7 @@ class Door:
         self.gallery = gallery_store(hass, entry)
         self.saved = []
         self.sentinel = Sentinel(self)
+        self.attendant = Attendant(self)
         self.capture = False
         self.photo_status = "Off"
         self.last_stamp = 0
@@ -103,6 +105,7 @@ class Door:
         return manager.device_map.get(device_id) if manager else None
 
     async def setup(self):
+        await self.attendant.setup()
         stored = await self.gallery.async_load() or {}
         self.saved = stored.get("images", [])[:20]
         self.capture = stored.get("capture") is True
@@ -114,6 +117,7 @@ class Door:
         )
 
     async def close(self, event=None):
+        await self.attendant.close()
         if self.listener:
             self.listener()
             self.listener = None
@@ -208,6 +212,7 @@ class Door:
             "monitoring": bool(monitor.task and not monitor.task.done()),
             "last": monitor.last,
             "admin": user.is_admin,
+            "answer": self.attendant.summary() if user.is_admin else None,
             "sounds": list(SOUNDS),
             "selected": monitor.sounds,
             "threshold": monitor.threshold,
@@ -228,10 +233,15 @@ class Door:
                 "monitor",
                 "talk",
                 "end",
+                "answer",
+                "mail",
+                "delete_mail",
             ]
         ),
         vol.Optional("enabled"): bool,
         vol.Optional("timestamp"): int,
+        vol.Optional("pipeline"): vol.All(str, vol.Length(max=128)),
+        vol.Optional("delivery"): vol.All(str, vol.Length(max=160)),
         vol.Optional("sounds"): [vol.In(SOUNDS)],
         vol.Optional("threshold"): vol.All(
             vol.Coerce(float), vol.Range(min=0.01, max=1)
@@ -275,6 +285,7 @@ async def door_command(hass, connection, msg):
             door.talk_owner = connection
             door.talk_until = monotonic() + 12
             door.silence_until = door.talk_until + 2
+            await door.attendant.interrupt()
             if door.speaker and door.speaker.playing:
                 await door.speaker.async_media_stop()
         elif door.talk_owner is connection:
@@ -286,7 +297,35 @@ async def door_command(hass, connection, msg):
     if action != "status" and not user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator required")
         return
-    if action == "capture":
+    if action == "mail":
+        item = next(
+            (m for m in door.attendant.messages if m["time"] == msg.get("timestamp")),
+            None,
+        )
+        connection.send_result(msg["id"], item)
+        return
+    if action == "delete_mail":
+        await door.attendant.delete(msg.get("timestamp"))
+    elif action == "answer":
+        pipeline = msg.get("pipeline", "")
+        if pipeline and (
+            not check(entity, POLICY_CONTROL)
+            or not door.speaker
+            or not check(door.speaker.entity_id, POLICY_CONTROL)
+            or not msg.get("enabled")
+        ):
+            connection.send_error(
+                msg["id"], "unauthorized", "Camera and speaker control required"
+            )
+            return
+        try:
+            await door.attendant.configure(pipeline, msg.get("delivery", "").strip())
+        except ValueError:
+            connection.send_error(
+                msg["id"], "unavailable", "Check the voice pipeline and speaker"
+            )
+            return
+    elif action == "capture":
         device = door.resolve()
         enabled = msg.get("enabled", False)
         if enabled and not (device and "movement_detect_pic" in device.status):

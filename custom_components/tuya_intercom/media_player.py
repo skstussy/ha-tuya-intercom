@@ -30,6 +30,7 @@ from .popup import bridge_server, discover
 
 SCAN_INTERVAL = timedelta(seconds=60)
 CLIPS = f"{DOMAIN}_clips"
+DELIVERED = f"{DOMAIN}_delivered"
 
 
 def clip_wave(pcm, volume):
@@ -52,6 +53,7 @@ class ClipView(HomeAssistantView):
         clip = request.app[KEY_HASS].data.get(CLIPS, {}).get(token)
         if not clip:
             raise web.HTTPNotFound()
+        request.app[KEY_HASS].data.setdefault(DELIVERED, set()).add(token)
         return web.Response(
             body=clip, content_type="audio/wav", headers={"Cache-Control": "no-store"}
         )
@@ -148,9 +150,11 @@ class DoorSpeaker(MediaPlayerEntity):
             )
             failure = "No verified go2rtc stream for this doorbell"
             target = await self.resolve()
-            if not target:
+            if not target or target != kwargs.get("expected_target", target):
                 raise ValueError
             if self.playing.is_set() or self.door.talk_until > monotonic():
+                if kwargs.get("require_delivery"):
+                    raise ValueError
                 return
             self.hass.data.setdefault(CLIPS, {})[token] = clip
             failure = "Unable to sign the temporary speaker clip"
@@ -169,10 +173,16 @@ class DoorSpeaker(MediaPlayerEntity):
                     await asyncio.wait_for(self.playing.wait(), timeout=duration + 1)
                 except TimeoutError:
                     pass
+            if kwargs.get("require_delivery") and (
+                self.playing.is_set() or token not in self.hass.data.get(DELIVERED, ())
+            ):
+                failure = "The doorbell bridge did not fetch the complete prompt"
+                raise ValueError
         except Exception:  # noqa: BLE001 - redact provider errors and temporary media links
             raise HomeAssistantError(failure) from None
         finally:
             self.hass.data.get(CLIPS, {}).pop(token, None)
+            self.hass.data.get(DELIVERED, set()).discard(token)
             self.target = self.playing = None
             if self.hass and self.entity_id:
                 self.async_write_ha_state()

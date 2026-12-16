@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from urllib.parse import urljoin
 
 from aiohttp import ClientTimeout
@@ -23,6 +23,47 @@ async def feed_audio(content, writer):
             await writer.drain()
     finally:
         writer.close()
+
+
+@asynccontextmanager
+async def pcm_reader(content=None, url=None):
+    """Decode one live source as 16 kHz mono PCM in memory."""
+    bridge = content is not None
+    source = (
+        ("-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0")
+        if bridge
+        else ("-rtsp_transport", "tcp", "-i", url)
+    )
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "quiet",
+        *source,
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-f",
+        "s16le",
+        "pipe:1",
+        stdin=asyncio.subprocess.PIPE if bridge else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        async with asyncio.TaskGroup() as group:
+            if bridge:
+                group.create_task(feed_audio(content, proc.stdin))
+            yield proc.stdout
+    finally:
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+        await proc.communicate()
 
 
 class Sentinel:
@@ -108,55 +149,23 @@ class Sentinel:
         await self.decode(model, entity, url=url)
 
     async def decode(self, model, entity, *, content=None, url=None):
-        bridge = content is not None
-        source = (
-            ("-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0")
-            if bridge
-            else ("-rtsp_transport", "tcp", "-i", url)
-        )
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg",
-            "-nostdin",
-            "-loglevel",
-            "quiet",
-            *source,
-            "-map",
-            "0:a:0",
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-f",
-            "s16le",
-            "pipe:1",
-            stdin=asyncio.subprocess.PIPE if bridge else asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        try:
-            async with asyncio.TaskGroup() as group:
-                if bridge:
-                    group.create_task(feed_audio(content, proc.stdin))
-                pcm = b""
-                while self.door.camera == entity:
-                    async with asyncio.timeout(15):
-                        pcm += await proc.stdout.readexactly(2 * WINDOW - len(pcm))
-                    samples = model.np.frombuffer(pcm, dtype="<i2")
-                    scores = await self.door.hass.async_add_executor_job(
-                        model.classify, samples
-                    )
-                    if self.door.camera != entity:
-                        break
-                    self.status = "Listening · go2rtc" if bridge else "Listening · Tuya"
-                    self.detect(entity, scores)
-                    pcm = pcm[HOP * 2 :]
-                raise ValueError
-        finally:
-            if proc.returncode is None:
-                with suppress(ProcessLookupError):
-                    proc.kill()
-            await proc.communicate()
+        async with pcm_reader(content, url) as reader:
+            pcm = b""
+            while self.door.camera == entity:
+                async with asyncio.timeout(15):
+                    pcm += await reader.readexactly(2 * WINDOW - len(pcm))
+                samples = model.np.frombuffer(pcm, dtype="<i2")
+                scores = await self.door.hass.async_add_executor_job(
+                    model.classify, samples
+                )
+                if self.door.camera != entity:
+                    break
+                self.status = (
+                    "Listening · go2rtc" if content is not None else "Listening · Tuya"
+                )
+                self.detect(entity, scores)
+                pcm = pcm[HOP * 2 :]
+            raise ValueError
 
     def publish(self, entity, detection):
         async_dispatcher_send(

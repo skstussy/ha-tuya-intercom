@@ -5,6 +5,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 
+from .answer import mailbox_store
 from .api import TuyaAPI, TuyaAPIError
 from .const import CONF_SOURCE, DOMAIN, PLATFORMS
 from .coordinator import TuyaCoordinator
@@ -61,3 +62,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_entry(hass, entry):
     if CONF_SOURCE in entry.data:
         await gallery_store(hass, entry).async_remove()
+        await mailbox_store(hass, entry).async_remove()

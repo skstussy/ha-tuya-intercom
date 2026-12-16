@@ -10,6 +10,7 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.tuya_intercom import (
+    answer,
     binary_sensor,
     button,
     camera,
@@ -94,12 +95,110 @@ async def check_audio(hass):
         session.get.assert_called_once()
 
 
+async def check_attendant(hass):
+    """Exercise speech adapters, pickup, notice, private storage and deletion offline."""
+    speaker = AsyncMock()
+    speaker.available = True
+    speaker.playing = None
+    speaker.volume_level = 0.4
+    speaker.resolve.return_value = ("http://example.invalid", "demo")
+    linked = SimpleNamespace(
+        hass=hass,
+        entry=SimpleNamespace(entry_id="demo"),
+        camera="camera.front",
+        source="event.front",
+        talk_until=0,
+        speaker=speaker,
+    )
+    service = answer.Attendant(linked)
+    service.store = AsyncMock()
+    service.store.async_load.return_value = None
+    await service.setup()
+    service.ring("sensor", linked.source, linked.camera)
+    assert service.task is None
+    pipe = SimpleNamespace(
+        id="test",
+        name="Local",
+        stt_engine="stt.local",
+        tts_engine="tts.local",
+        stt_language="en",
+        tts_language="en_GB",
+        tts_voice="test_voice",
+    )
+    with (
+        patch.object(
+            answer.assist_pipeline, "async_get_pipelines", return_value=[pipe]
+        ),
+        patch.object(er, "async_get") as registry,
+        patch.object(
+            answer.tts,
+            "generate_media_source_id",
+            return_value="media-source://tts/demo",
+        ) as tts_id,
+        patch.object(answer.stt, "async_get_speech_to_text_entity") as speech,
+    ):
+        registry.return_value.async_get.return_value = SimpleNamespace(
+            platform="cloud", disabled=False
+        )
+        assert not answer.voices(hass)
+        registry.return_value.async_get.return_value = SimpleNamespace(
+            platform="wyoming", disabled=False
+        )
+        await service.configure("test", "")
+        service.ring("sensor", "event.other", linked.camera)
+        assert service.task is None
+        service.ring("sensor", linked.source, linked.camera)
+        first = service.task
+        service.ring("sensor", linked.source, linked.camera)
+        assert first and service.task is first
+        await service.interrupt()
+        speaker.async_play_media.assert_not_awaited()
+        service.target = speaker.resolve.return_value
+        speech.return_value.async_process_audio_stream = AsyncMock(
+            side_effect=[
+                answer.stt.SpeechResult(text, answer.stt.SpeechResultState.SUCCESS)
+                for text in ("What time is it?", "Leave a message")
+            ]
+        )
+        with patch.object(
+            service, "collect", side_effect=[b"aa", b"bb", b"\x01\x02" * 16000]
+        ) as collect:
+            await service.conversation()
+            assert collect.call_args.kwargs == {"message": True}
+        assert tts_id.call_args_list[2].args[1] == answer.NOTICE
+        assert tts_id.call_args.kwargs["options"] == {"voice": "test_voice"}
+        assert tts_id.call_args.kwargs["cache"] is False
+        assert speaker.async_play_media.call_args.kwargs["require_delivery"]
+        assert len(service.messages) == 1 and service.messages[0]["wav"].startswith(
+            "UklG"
+        )
+        assert "wav" not in service.summary()["messages"][0]
+        await service.delete(service.messages[0]["time"])
+        assert not service.messages
+        speech.return_value.async_process_audio_stream.return_value = (
+            answer.stt.SpeechResult("message", answer.stt.SpeechResultState.SUCCESS)
+        )
+        speech.return_value.async_process_audio_stream.side_effect = None
+        speaker.async_play_media.side_effect = [None, ValueError()]
+        with patch.object(service, "collect", return_value=b"aa") as capture:
+            try:
+                await service.conversation()
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Failed recording notice ignored")
+            capture.assert_awaited_once_with()
+        assert not service.messages
+    await service.close()
+
+
 async def main():
     assert all((binary_sensor, button, camera, config_flow, diagnostics))
     with TemporaryDirectory() as tmp:
         hass = HomeAssistant(tmp)
         hass.state = CoreState.running
         await check_audio(hass)
+        await check_attendant(hass)
         source = "event.front_door_doorbell_picture"
         hass.states.async_set(source, "unknown")
         sensor = LinkedRingSensor("tuya.testdoorbell_pic", 1, popup.async_show_camera)
@@ -142,6 +241,8 @@ async def main():
             linked = door.Door(hass, entry)
             linked.capture = True
             linked.gallery = AsyncMock()
+            linked.attendant.store = AsyncMock()
+            linked.attendant.store.async_load.return_value = None
             linked.saved = [{"time": i} for i in range(20)]
             with patch.object(
                 door.camera,

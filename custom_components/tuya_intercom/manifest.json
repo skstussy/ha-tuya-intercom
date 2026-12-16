@@ -1,7 +1,7 @@
 {
   "domain": "tuya_intercom",
   "name": "Tuya Intercom",
-  "after_dependencies": ["tuya", "tts", "webrtc"],
+  "after_dependencies": ["tuya", "stt", "tts", "webrtc"],
   "codeowners": [
     "@skstussy"
   ],
@@ -20,5 +20,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/skstussy/ha-tuya-intercom/issues",
   "requirements": ["numpy>=1.26.0,<3"],
-  "version": "0.3.5"
+  "version": "0.4.0"
 }
