@@ -1,4 +1,10 @@
-# Tuya Intercom 0.5.8
+# Tuya Intercom 0.5.9
+
+After **End call**, open the SD recording once. If Direct audio or a previous SD session is still closing, the player waits up to 15 seconds and retries the same selection. It also waits for a local clip to finish saving. Repeated taps cannot replace the active request.
+
+If an operation is still active, the card identifies it. Other dashboards, active recordings and diagnostics are left alone. [SD playback guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.9/docs/intercom-card.md#recordings)
+
+## Listening improvements from 0.5.8
 
 **Live view → Listen** now tries **Direct audio** automatically for linked administrators when WebRTC has no audio track or sends no audio packets for about five seconds. Quiet outdoor audio stays on WebRTC. Muted video does not trigger the switch.
 
@@ -9,4 +15,4 @@
 
 Manual Direct audio has delivered outdoor sound on an 83225EPC. Automatic switching while talking has been tested with simulated audio in Chrome. Physical two-way verification is pending.
 
-Restart Home Assistant Core once after updating, then refresh the dashboard. Existing QR links are retained. [Live view and audio guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.8/docs/live-view.md#direct-audio)
+Restart Home Assistant Core once after updating, then refresh the dashboard. Existing QR links are retained. [Live view and audio guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.9/docs/live-view.md#direct-audio)

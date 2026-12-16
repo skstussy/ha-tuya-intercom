@@ -364,6 +364,37 @@ async def main():
                 async_on_unload=Mock(),
             )
             linked = door.Door(hass, entry)
+            assert linked.sd_blocker() is None
+            worker = asyncio.create_task(asyncio.sleep(60))
+            try:
+                linked.call_check.task = worker
+                linked.call_check.native = True
+                assert linked.sd_blocker() == "sd_call_check"
+                linked.call_check.native = False
+                assert linked.sd_blocker() is None
+                linked.video.task = worker
+                linked.video.stop = asyncio.Event()
+                assert linked.sd_blocker() == "sd_clip_active"
+                linked.video.stop.set()
+                assert linked.sd_blocker() == "sd_clip_saving"
+                linked.video.task = None
+                linked.video.sd_pending = worker
+                assert linked.sd_blocker() == "sd_read_active"
+                linked.video.cancel.set()
+                assert linked.sd_blocker() == "sd_read_closing"
+                linked.video.cancel.clear()
+                linked.video.sd_pending = None
+                linked.audio_task = worker
+                linked.direct_audio = True
+                assert linked.sd_blocker() == "sd_audio_active"
+                worker.cancel()
+                assert linked.sd_blocker() == "sd_audio_closing"
+            finally:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+            assert linked.sd_blocker() is None
+            linked.audio_task = linked.call_check.task = None
+            linked.direct_audio = False
             linked.phone.store = AsyncMock()
             linked.phone.store.async_load.return_value = None
             assert linked.phone.summary()["status"] == "Off"

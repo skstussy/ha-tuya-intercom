@@ -224,8 +224,34 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   field("sdSeek").value = 65;
   card.selectTime(false);
   check(field("sdPlay").textContent.includes("25s"), "bounded excerpt at selection");
+  let sdRequests=0;
+  hass.callWS = async msg => {
+    if (msg.action==="sd" && ++sdRequests===1) throw {code:"sd_audio_closing"};
+    return savedSD(msg);
+  };
+  const opening = card.openMovie(true);
+  await settle();
+  check(field("sdPlay").disabled && field("sdBrowse").disabled && field("sdList").disabled &&
+    field("videoInfo").textContent.includes("Waiting for Direct audio"),"SD waits for camera cleanup");
   await card.openMovie(true);
-  check(field("videoSave").download.includes(String(first+65)), "SD playback at selected time");
+  await card.browseDay();
+  check(sdRequests===1, "repeated open and date taps cannot replace an active SD request");
+  await opening;
+  check(sdRequests===2 && !field("sdPlay").disabled && field("videoSave").download.includes(String(first+65)),
+    "SD opens original selection after cleanup");
+  hass.callWS = async () => { sdRequests++; throw {code:"sd_audio_active",message:"private"}; };
+  await card.openMovie(true);
+  check(sdRequests===3 && field("videoInfo").textContent.includes("Direct audio is running") &&
+    !field("videoInfo").textContent.includes("private") && !field("sdPlay").disabled,
+    "active audio is identified without interruption or retries");
+  hass.callWS = async () => { sdRequests++; throw {code:"sd_read_closing"}; };
+  const dismissing = card.openMovie(true);
+  await settle();
+  card.videoTab(false);
+  await dismissing;
+  check(sdRequests===4 && !field("sdPlay").disabled && !field("movie").hasAttribute("src"),
+    "dismissed SD request does not retry");
+  hass.callWS = savedSD;
   fixture.admin=false;
   await card.fetch();
   check(field("videos").hidden && !field("movie").hasAttribute("src"),"revoke private clips on permission loss");

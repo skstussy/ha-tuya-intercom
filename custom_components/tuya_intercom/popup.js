@@ -16,7 +16,14 @@
   let broadcast;
   const idleLimit = 120000;
   const sdFailure = error => ({
-    sd_busy: "Stop the Tuya call check or wait for the current recording request to finish.",
+    sd_busy: "The camera is busy. Wait a moment before trying again.",
+    sd_call_check: "Stop the Tuya call check under Call diagnostics before using the SD card.",
+    sd_audio_active: "Direct audio is running. Stop it on the dashboard that started it, then retry.",
+    sd_audio_closing: "Direct audio is still closing. Try again in a few seconds.",
+    sd_clip_active: "Home Assistant is recording a clip. Stop recording or wait for it to finish.",
+    sd_clip_saving: "Home Assistant is still saving a clip. Try again shortly.",
+    sd_read_active: "Another SD request is running. Wait for it to finish before opening a recording.",
+    sd_read_closing: "The previous SD session is still closing. Try again shortly.",
     sd_login: "Tuya rejected the session. Reconfigure SD access with a fresh QR code.",
     sd_offline: "Tuya reports the doorbell offline.",
     sd_mqtt: "Could not open the Tuya app messaging connection.",
@@ -2160,17 +2167,51 @@
         this.data.clips.length ? "Private HA clips · Administrators only" : "Tap Record in live view to save up to 60 seconds.";
     }
 
+    lockSD(locked) {
+      this.sdLocked = locked;
+      for (const id of ["sdDay","sdBrowse","sdMonth","sdDates","sdList","sdSeek","sdPlay"])
+        this.$(id).disabled = locked;
+      this.$("sdTools").setAttribute("aria-busy", String(locked));
+    }
+
+    async readSD(fields) {
+      const el = this.$, token = this.movieToken, owner = current()?.connection;
+      const info = el("videoInfo"), reading = info.textContent;
+      const camera = this.camera;
+      const valid = () => this.isConnected && this.movieToken === token &&
+        camera === this.camera && owner === current()?.connection;
+      const waiting = {
+        sd_audio_closing: "Waiting for Direct audio to close…",
+        sd_clip_saving: "Waiting for Home Assistant to save the clip…",
+        sd_read_closing: "Waiting for the previous SD session to close…"
+      };
+      this.lockSD(true);
+      // Retry only a refused request during cleanup. Never repeat an accepted read.
+      for (let attempt = 0; valid(); attempt++) {
+        try {
+          const result = await command(camera,"sd",fields);
+          if (!valid()) break;
+          info.textContent = reading;
+          return result;
+        } catch (error) {
+          if (!valid() || attempt >= 15 || !Object.hasOwn(waiting, error?.code)) throw error;
+          info.textContent = waiting[error.code];
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+      }
+      throw Error("SD request dismissed");
+    }
+
     async browseMonth() {
       const el = this.$, input = el("sdDay"), dates = el("sdDates");
       if (!input.value || !input.checkValidity() || el("sdMonth").disabled) return;
       this.videoTab(true);
       const token = this.movieToken, month = input.value.slice(0,7);
-      el("sdMonth").disabled = el("sdBrowse").disabled = true;
       el("videoInfo").textContent = "Checking recorded days for " + month + "…";
       dates.hidden = true;
       dates.replaceChildren();
       try {
-        const {days,source} = await command(this.camera,"sd",{month});
+        const {days,source} = await this.readSD({month});
         if (token !== this.movieToken) return;
         el("videoInfo").textContent = days.length ? "Choose a recorded date, then Load day." : "No recorded days reported for " + month + ".";
         if (source === "compatibility") el("videoInfo").textContent += " · Compatibility mode";
@@ -2181,18 +2222,17 @@
         dates.hidden = false;
       } catch (error) {
         if (token === this.movieToken) el("videoInfo").textContent = sdFailure(error);
-      } finally { el("sdMonth").disabled = el("sdBrowse").disabled = false; }
+      } finally { this.lockSD(false); }
     }
 
     async browseDay() {
       const el = this.$;
-      if (!el("sdDay").value || !el("sdDay").checkValidity()) return;
+      if (this.sdLocked || !el("sdDay").value || !el("sdDay").checkValidity()) return;
       this.videoTab(true);
       const token = this.movieToken;
-      el("sdMonth").disabled = el("sdBrowse").disabled = true;
       el("videoInfo").textContent = "Reading SD timeline…";
       try {
-        const {rows,source} = await command(this.camera,"sd",{day:el("sdDay").value});
+        const {rows,source} = await this.readSD({day:el("sdDay").value});
         if (token !== this.movieToken) return;
         this.rows = rows;
         el("videoInfo").textContent = rows.length ? rows.length + " recordings · midnight to midnight" : "No recordings for this day.";
@@ -2211,7 +2251,7 @@
         this.selectTime(true);
       } catch (error) {
         if (token === this.movieToken) el("videoInfo").textContent = sdFailure(error);
-      } finally { el("sdMonth").disabled = el("sdBrowse").disabled = false; }
+      } finally { this.lockSD(false); }
     }
 
     selectTime(reset) {
@@ -2226,6 +2266,7 @@
     }
 
     async openMovie(sd) {
+      if (sd && this.sdLocked) return;
       this.dropVideo();
       const el = this.$, token = this.movieToken, owner = current()?.connection;
       const valid = () => token === this.movieToken && this.isConnected && owner === current()?.connection;
@@ -2236,7 +2277,7 @@
           const [start,end] = this.rows[+el("sdList").value];
           time = start+Number(el("sdSeek").value);
           el("videoInfo").textContent = "Reading recording from SD…";
-          item = await command(this.camera,"sd",{start,end,position:time});
+          item = await this.readSD({start,end,position:time});
         } else time = Number(item.id.split("-")[0]);
         if (!item?.size || item.size > 33554432) throw Error();
         const parts = [];
@@ -2256,6 +2297,7 @@
         el("movie").hidden = el("videoSave").hidden = false;
         el("videoInfo").textContent = (sd ? "SD · " : "HA · ") + new Date(time*1000).toLocaleString();
       } catch (error) { if (valid()) el("videoInfo").textContent = sd ? sdFailure(error) : "Clip unavailable. Try again with live view closed."; }
+      finally { if (sd) this.lockSD(false); }
     }
 
     async fetch(action = "status", fields) {

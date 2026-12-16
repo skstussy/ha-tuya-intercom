@@ -98,6 +98,24 @@ class Door:
         self.cast_until = 0
         self.lock = asyncio.Lock()
 
+    def sd_blocker(self) -> str | None:
+        """Identify which operation owns the camera, including teardown."""
+        if self.call_check.running and self.call_check.native:
+            return "sd_call_check"
+        if self.direct_audio and self.audio_task and not self.audio_task.done():
+            if self.audio_task.cancelling():
+                return "sd_audio_closing"
+            return "sd_audio_active"
+        if self.video.task:
+            if self.video.stop.is_set() or self.video.status == "Saving":
+                return "sd_clip_saving"
+            return "sd_clip_active"
+        if self.video.sd_pending:
+            if self.video.cancel.is_set() or self.video.sd_pending.done():
+                return "sd_read_closing"
+            return "sd_read_active"
+        return None
+
     @property
     def source(self):
         return er.async_get(self.hass).async_get_entity_id(
@@ -653,13 +671,8 @@ async def door_command(hass, connection, msg):
         try:
             if not door.resolve() or not allowed():
                 raise ValueError
-            if action == "sd" and (
-                (door.call_check.running and door.call_check.native)
-                or door.direct_audio
-                or door.video.task
-                or door.video.sd_pending
-            ):
-                connection.send_error(msg["id"], "sd_busy", "SD session busy")
+            if action == "sd" and (blocker := door.sd_blocker()):
+                connection.send_error(msg["id"], blocker, "SD session busy")
                 return
             result = await door.video.handle(connection, msg, allowed)
             if not allowed():

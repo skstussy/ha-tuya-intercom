@@ -88,6 +88,10 @@ Live view negotiates an empty microphone channel on compatible go2rtc streams. S
 
 Listening can switch to Direct audio when WebRTC has no audio track or stops delivering packets. The Outside slider controls local playback. Two animated meters show outdoor and microphone audio separately.
 
+## 0.5.9
+
+SD playback identifies busy sessions and waits briefly for cleanup after a call. The dashboard accepts one SD request at a time and keeps the selected recording during the wait.
+
 ### Test coverage
 
 | Check | Evidence |

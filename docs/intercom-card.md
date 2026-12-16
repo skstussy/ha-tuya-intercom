@@ -78,6 +78,8 @@ Open **Recording & motion**. The card finds the built-in Tuya switches and selec
 
 Tuya's [SD playback interface](https://developer.tuya.com/en/docs/app-development/playback?id=Kceuhbunk1r9z) uses a separate camera session. Close live view before opening the SD timeline.
 
+Tap **Open** once. The card disables the SD controls while your request is running. It waits up to 15 seconds if Direct audio or another SD session is closing or if a local clip is saving. If the activity is still running, the message identifies it. Check other open dashboards for Direct audio. A Tuya call check only needs to be stopped if the message names that check.
+
 The **Motion gallery** heading shows whether automatic saving is on. **Last motion report** shows the latest fresh Tuya motion event seen during this session, even if saving was off or the photo failed. A ring uses a separate event.
 
 In **Motion gallery**, an administrator can use **Take photo** to save one image without enabling automatic capture. Turn on **Save motion photos** to save a new image for each fresh Tuya `movement_detect_pic` report. The integration tries a JPEG from the matched go2rtc stream first, then the HA camera. Capture is limited to one attempt per ten seconds. An image may arrive after the visitor has moved away. This works independently of the SD card. The gallery starts empty and cannot import earlier events.
