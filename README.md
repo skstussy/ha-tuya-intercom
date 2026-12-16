@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.3.0](docs/release.md)** opens a muted camera popup for 30 seconds on each connected dashboard with access to the camera, picture event and Ring sensor. Upgrading from 0.2.0? Keep your linked entry, restart Home Assistant and refresh each dashboard. [Set up live view and talk](docs/live-view.md).
+**[Tuya Intercom 0.3.1](docs/release.md)** opens a muted camera popup for 30 seconds on each connected dashboard with access to the camera, picture event and Ring sensor. A matching go2rtc source can provide video when the camera stream fails. Keep your linked entry, restart Home Assistant and refresh each dashboard. [Set up live view and talk](docs/live-view.md).
 
 ## Connect your existing doorbell
 

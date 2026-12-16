@@ -25,6 +25,8 @@ entity: camera.front_door
 
 ## Set up talk
 
+If the original Tuya camera stalls, ends or shows only a preview, the popup can use the matched go2rtc stream for receive-only playback. It checks the device match before connecting. Microphone access remains a separate user action.
+
 Open Home Assistant over HTTPS in a browser that supports the microphone. Use a user account with camera control permission. The microphone stays off until you choose **Talk**. Grant permission in that browser if prompted. Use **Stop talking** to release it. Hiding the page or closing the popup also ends talk. **Listen** controls incoming sound separately.
 
 ### Native camera talk

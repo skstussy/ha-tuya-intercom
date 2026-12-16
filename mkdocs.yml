@@ -10,7 +10,7 @@ markdown_extensions:
   - pymdownx.superfences
 nav:
   - Home: index.md
-  - Tuya Intercom 0.3.0: release.md
+  - Tuya Intercom 0.3.1: release.md
   - Live view and two-way talk: live-view.md
   - Intercom card and mobile app: intercom-card.md
   - Device support: devices.md

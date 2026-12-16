@@ -15,8 +15,8 @@
   let active, connection, unsubscribe;
 
   // The WebRTC Camera integration proxies signaling to its own go2rtc server.
-  // Keep the socket, peer and microphone bound to a single explicit user action.
-  async function bridge(hass, name, signal, ready, fail) {
+  // Viewers negotiate receive-only tracks. Only the Talk action may request a mic.
+  async function bridge(hass, name, signal, ready, fail, talk = false) {
     if (!/^[\w][\w.-]{0,127}$/.test(name)) throw Error();
     const path = "/api/webrtc/ws?url=" + encodeURIComponent(name);
     const signed = await hass.callWS({ type: "auth/sign_path", path });
@@ -25,7 +25,7 @@
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const peer = new RTCPeerConnection();
     let socket, microphone;
-    const timer = setTimeout(fail, 20000);
+    const timer = setTimeout(fail, talk ? 20000 : 12000);
     signal.addEventListener("abort", () => {
       clearTimeout(timer);
       microphone?.getTracks().forEach(track => track.stop());
@@ -64,15 +64,18 @@
     socket.onopen = async () => {
       if (signal.aborted) return;
       try {
-        microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (signal.aborted) {
-          microphone.getTracks().forEach(track => track.stop());
-          return;
+        let track, outbound;
+        if (talk) {
+          microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (signal.aborted) {
+            microphone.getTracks().forEach(track => track.stop());
+            return;
+          }
+          [track] = microphone.getAudioTracks();
+          track.enabled = false;
+          track.onended = fail;
+          outbound = peer.addTransceiver(track, { direction: "sendonly" });
         }
-        const [track] = microphone.getAudioTracks();
-        track.enabled = false;
-        track.onended = fail;
-        const outbound = peer.addTransceiver(track, { direction: "sendonly" });
         peer.addTransceiver("video", { direction: "recvonly" });
         peer.addTransceiver("audio", { direction: "recvonly" });
         peer.onconnectionstatechange = () => {
@@ -81,10 +84,10 @@
           if (peer.connectionState !== "connected") return;
           const tracks = peer.getTransceivers()
             .filter(t => t.currentDirection === "recvonly").map(t => t.receiver.track);
-          if (outbound.currentDirection !== "sendonly" ||
+          if ((talk && outbound.currentDirection !== "sendonly") ||
               !tracks.some(t => t.kind === "video")) return fail();
           clearTimeout(timer);
-          track.enabled = true;
+          if (track) track.enabled = true;
           ready(new MediaStream(tracks));
         };
         await peer.setLocalDescription(await peer.createOffer());
@@ -156,6 +159,7 @@
       routeFor(camera).then(route => {
         this.route = Object.freeze({ ...route });
         this.controls();
+        if (this.videoFailed) this.fallback();
       }).catch(() => { this.note.textContent = "Talk discovery failed. Reopen to retry."; });
     }
 
@@ -174,6 +178,9 @@
 
     async load() {
       this.stop();
+      this.cancelPreview();
+      this.videoFailed = false;
+      this.triedPreview = false;
       this.view.replaceChildren();
       this.player = undefined;
       this.playback = "Connecting…";
@@ -225,6 +232,7 @@
           clearTimeout(this.watchdog);
           this.retry.hidden = s.type !== "mjpeg";
           this.playback = s.type === "mjpeg" ? "Preview" : s.hasAudio ? "Live" : "Video only";
+          this.videoFailed = s.type === "mjpeg";
           this.listen.disabled = !s.hasAudio;
           this.tick();
         });
@@ -235,14 +243,67 @@
           this.listen.disabled = false;
         });
         this.watchdog = setTimeout(() => this.failed(), 15000);
+        this.fallbackTimer = setTimeout(() => {
+          if (this.playback === "Connecting…" || this.videoFailed) this.fallback();
+        }, 5500);
         this.view.append(player);
       } catch { this.failed(); }
     }
 
     failed() {
+      this.videoFailed = true;
       this.playback = "Check camera playback";
       this.retry.hidden = false;
       this.tick();
+      this.fallback();
+    }
+
+    cancelPreview() {
+      clearTimeout(this.fallbackTimer);
+      this.preview?.abort();
+      this.preview = null;
+    }
+
+    async fallback() {
+      if (this.triedPreview || !this.isConnected || this.call || !this.route?.stream) return;
+      this.triedPreview = true;
+      const session = this.preview = new AbortController();
+      const failed = () => {
+        if (session.signal.aborted) return;
+        this.cancelPreview();
+        if (this.player?.tagName === "VIDEO") {
+          this.player.srcObject = null;
+          this.player.remove();
+          this.player = null;
+          this.listen.disabled = true;
+        }
+        if (this.videoFailed || !this.player) this.failed();
+      };
+      try {
+        const latest = await routeFor(this.camera);
+        if (session.signal.aborted || this.call) return;
+        if (!latest.allowed || latest.stream !== this.route.stream) return failed();
+        await bridge(current(), latest.stream, session.signal, stream => {
+          if (session.signal.aborted || !this.isConnected || this.call) return;
+          if (!this.videoFailed && this.playback !== "Connecting…") return this.cancelPreview();
+          clearTimeout(this.watchdog);
+          this.player = document.createElement("video");
+          Object.assign(this.player, { autoplay: true, muted: this.muted, playsInline: true, srcObject: stream });
+          this.player.onerror = failed;
+          this.player.onplaying = () => {
+            if (session.signal.aborted) return;
+            clearTimeout(this.watchdog);
+            this.playback = "Live · WebRTC";
+            this.listen.disabled = !stream.getAudioTracks().length;
+            this.tick();
+          };
+          this.watchdog = setTimeout(failed, 8000);
+          this.retry.hidden = true;
+          this.playback = "Connecting WebRTC…";
+          this.view.replaceChildren(this.player);
+          this.controls();
+        }, failed);
+      } catch { failed(); }
     }
 
     sound(muted) {
@@ -320,7 +381,7 @@
           this.playback = "WebRTC";
           this.view.append(this.remote);
           this.note.textContent = "Microphone on";
-        }, fail);
+        }, fail, true);
       } catch (error) { fail(error); }
     }
 
@@ -353,6 +414,7 @@
 
     disconnectedCallback() {
       clearTimeout(this.watchdog);
+      this.cancelPreview();
       this.stop();
       this.view.replaceChildren();
       if (active === this) active = undefined;

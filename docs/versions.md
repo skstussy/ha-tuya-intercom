@@ -20,6 +20,10 @@ See the [0.2.0 release](https://github.com/skstussy/ha-tuya-intercom/releases/ta
 
 See the [release notes](release.md) and [live view guide](live-view.md). Linked rings open the paired camera on connected dashboards. A dashboard card offers on-demand viewing. Two-way audio uses native WebRTC or a matching go2rtc stream.
 
+## 0.3.1
+
+If the original Tuya camera stalls, ends or shows only a preview, the popup can use the matched go2rtc stream for receive-only playback. It checks the device match before connecting. Microphone access remains a separate user action.
+
 ### Test coverage
 
 | Check | Evidence |
