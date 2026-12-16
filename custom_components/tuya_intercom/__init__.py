@@ -12,6 +12,7 @@ from .coordinator import TuyaCoordinator
 from .door import Door, door_command, gallery_store, listen
 from .media_player import ClipView
 from .popup import async_setup_popup
+from .recordings import folder, remove_files
 
 LINKED = ["binary_sensor", "media_player"]
 
@@ -64,3 +65,4 @@ async def async_remove_entry(hass, entry):
     if CONF_SOURCE in entry.data:
         await gallery_store(hass, entry).async_remove()
         await mailbox_store(hass, entry).async_remove()
+        await hass.async_add_executor_job(remove_files, folder(hass, entry))

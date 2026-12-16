@@ -192,6 +192,12 @@
       #listen[aria-pressed=true]{background:#8ee7ff;color:#062634}
       #listen[aria-pressed=true] .cross,#listen[aria-pressed=false] .waves{display:none}
       #talk{background:#ffffff19}
+      #rec{position:absolute;top:10px;left:10px;z-index:2;min-height:40px;display:flex;
+        align-items:center;gap:8px;background:#091623de;color:#fff;border:1px solid #ffffff42;
+        border-radius:22px;font-weight:650;padding:0 14px;font-variant-numeric:tabular-nums}
+      #rec::before{content:"";width:11px;height:11px;border-radius:50%;background:#ff525f}
+      #rec[aria-pressed=true]{background:#a81731}
+      #rec[aria-pressed=true]::before{background:white;border-radius:2px}
       #talk[data-mic=pending]{background:#72460c;color:#fff2d8}
       #talk[data-mic=on]{background:#b32640;color:#fff}
       #meter{display:flex;align-items:center;gap:2px;height:24px}
@@ -228,6 +234,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7c-4.5 0-8.7 1.7-11.7 4.8a1 1 0 0 0 0 1.4l3 3a1 1 0 0 0 1.4 0c1-1 2-1.7 3.3-2.2v-3.4a15 15 0 0 1 8 0V14c1.3.5 2.3 1.2 3.3 2.2a1 1 0 0 0 1.4 0l3-3a1 1 0 0 0 0-1.4A16.4 16.4 0 0 0 12 7Z"/></svg>End call</button></header>
       <div class="stage">
         <div id="view"></div>
+        <button id="rec" hidden disabled aria-pressed="false" title="Record up to 60 seconds to private HA storage">Record</button>
         <tuya-sound-caption id="caption"></tuya-sound-caption>
         <div class="dock" role="group" aria-label="Doorbell audio">
           <button id="listen" aria-pressed="false" disabled>
@@ -271,6 +278,7 @@
         this.sound(!this.muted);
       };
       this.talk.onclick = () => this.call ? this.stop() : this.start();
+      this.rec.onclick = () => this.recording ? this.stopRecording() : this.recordClip();
       this.tuyaAudio.onclick = () => this.tryAudio();
       this.retry.onclick = () => this.load();
       this.muted = true;
@@ -287,6 +295,11 @@
       this.tick();
       const owner = connection;
       command(camera, "status").then(data => {
+        if (this.isConnected && owner === connection) {
+          this.rec.hidden = !data?.admin || !Array.isArray(data.clips);
+          this.recFull = data?.clips?.length >= 10;
+          this.updateStatus();
+        }
         if (this.isConnected && owner === connection && data?.monitoring && data.last)
           this.caption.update(camera, data.last);
       }).catch(() => {});
@@ -311,6 +324,10 @@
     }
 
     updateStatus() {
+      if (!this.recording && !this.saving) {
+        this.rec.disabled = !this.route?.stream || !this.route.allowed || !this.audioPeer || this.recFull;
+        if (this.recFull) this.rec.textContent = "Clips full";
+      }
       const connected = /^(Live|WebRTC|Video only|Camera)/.test(this.playback || "");
       const label = this.call?.live ? "In call" : this.call ? "Connecting microphone…" :
         connected ? "Connected" : (this.playback || "Connecting…");
@@ -319,6 +336,66 @@
       const text = label + (this.call && !this.call.live ? "" : detail);
       if (this.status.textContent !== text) this.status.textContent = text;
       this.status.classList.toggle("live", connected || !!this.call?.live);
+    }
+
+    async recordClip() {
+      if (this.recording || this.saving || this.rec.disabled) return;
+      const run = this.recording = {owner:current()?.connection, at:Date.now()};
+      this.rec.disabled = true;
+      this.rec.textContent = "Starting…";
+      try {
+        const {token} = await command(this.camera,"record");
+        run.token = token;
+        if (!this.isConnected || run !== this.recording || document.hidden) {
+          if (run.owner === current()?.connection) await command(this.camera,"record_stop",{clip:token});
+          return;
+        }
+        this.rec.disabled = false;
+        this.rec.setAttribute("aria-pressed","true");
+        const poll = async () => {
+          if (run !== this.recording) return;
+          if (document.hidden || run.owner !== current()?.connection) return this.stopRecording();
+          try {
+            const state = await command(this.camera,"record_status",{clip:token});
+            if (run !== this.recording) return;
+            if (!state.busy) return this.finishRecording(state.status);
+            const seconds = Math.floor((Date.now()-run.at)/1000);
+            this.rec.textContent = state.status === "Saving" ? "Saving…" : "Stop · " + seconds + "s";
+            run.timer = setTimeout(poll,1000);
+          } catch { if (this.recording === run) this.stopRecording(); }
+        };
+        poll();
+      } catch { if (this.recording === run) this.finishRecording("Unavailable"); }
+    }
+
+    finishRecording(text) {
+      clearTimeout(this.recording?.timer);
+      this.recording = null;
+      this.saving = false;
+      this.rec.setAttribute("aria-pressed","false");
+      this.rec.textContent = text;
+      this.updateStatus();
+      for (const card of cards) if (card.camera === this.camera) card.fetch();
+      setTimeout(() => { if (!this.recording && !this.recFull) this.rec.textContent = "Record"; },3500);
+    }
+
+    async stopRecording() {
+      const run = this.recording;
+      if (!run || this.saving) return;
+      clearTimeout(run.timer);
+      this.saving = true;
+      this.rec.disabled = true;
+      this.rec.textContent = "Saving…";
+      if (!run.token || run.owner !== current()?.connection) return this.finishRecording("Stopped");
+      try {
+        let state = await command(this.camera,"record_stop",{clip:run.token});
+        while (this.isConnected && run === this.recording && state.busy) {
+          await new Promise(resolve=>setTimeout(resolve,650));
+          if (!this.isConnected || run.owner !== current()?.connection) return;
+          state = await command(this.camera,"record_status",{clip:run.token});
+        }
+        this.finishRecording(state.status);
+      } catch { this.finishRecording("Check clips"); }
     }
 
     async load(preferBridge = false) {
@@ -866,6 +943,7 @@
     }
 
     disconnectedCallback() {
+      this.stopRecording();
       this.stopAudio();
       this.stop();
       this.releasePlayer();
@@ -1055,10 +1133,12 @@
     }
     setConfig(config) {
       if (!config.entity?.startsWith("camera.")) throw Error("Choose a camera entity.");
+      this.dropVideo();
       this.cast?.abort();
       this.camera = config.entity;
       this.pendingAction = this.pendingSetting = null;
       this.data = null;
+      this.videoKey = this.sdMode = null;
       this.stamp = null;
       this.version = (this.version || 0) + 1;
       this.shadowRoot.innerHTML = `
@@ -1124,6 +1204,13 @@
           p,small{margin:0;font-size:13px;line-height:1.45}
           p{width:100%;color:var(--soft)}
           #photo{width:100%;border-radius:12px}
+          #movie{width:100%;border-radius:12px;background:#091623;max-height:50vh}
+          #videoSave{display:block;text-align:center;color:var(--primary-color);padding:10px}
+          #clipList,#sdList,#sdSeek,#sdTimeline,#sdTools{width:100%;min-width:0}
+          #sdTimeline{position:relative;height:22px;background:var(--secondary-background-color);border-radius:6px;overflow:hidden}
+          #sdTimeline i{position:absolute;top:3px;bottom:3px;background:#039bb1;border-radius:2px;min-width:2px}
+          #sdTools{display:grid;gap:10px} #sdSeek{accent-color:#039bb1}
+          #clipDelete{color:var(--error-color)}
           #labels{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));max-height:172px;overflow:auto;width:100%}
           label{display:flex;gap:6px;align-items:center}
           #labels input{min-height:22px}
@@ -1169,6 +1256,26 @@
               <div class="row" hidden><span>Video recording</span><button id="record_switch" role="switch" aria-label="Video recording"></button></div>
               <p id="recordTip"></p>
               <p id="settingStatus" role="status"></p>
+            </section>
+          </details>
+          <details id="videos" hidden>
+            <summary><ha-icon icon="mdi:movie-open-play-outline"></ha-icon>Recordings<span id="clipCount"></span></summary>
+            <section>
+              <div class="pair"><button id="localTab">HA clips</button><button id="sdTab">SD card</button></div>
+              <p id="videoInfo" role="status"></p>
+              <div id="localTools" class="pair">
+                <select id="clipList" aria-label="Private Home Assistant clips"></select>
+                <button id="clipPlay">Open clip</button><button id="clipDelete">Delete</button>
+              </div>
+              <div id="sdTools" hidden>
+                <div class="pair"><input type="date" aria-label="SD recording date" id="sdDay"><button id="sdBrowse">Load day</button></div>
+                <div id="sdTimeline" hidden aria-label="Recorded times over 24 hours"></div>
+                <select id="sdList" hidden aria-label="SD recording"></select>
+                <input id="sdSeek" hidden type="range" min="0" step="1" aria-label="Start time within recording">
+                <button id="sdPlay" hidden>Open recording</button>
+              </div>
+              <video id="movie" controls playsinline hidden preload="metadata"></video>
+              <a id="videoSave" hidden>Download MP4</a>
             </section>
           </details>
           <details id="photos">
@@ -1242,6 +1349,23 @@
         </ha-card>`;
       const el = this.$;
       el("inline").refresh = () => this.refresh();
+      el("localTab").onclick = () => this.videoTab(false);
+      el("sdTab").onclick = () => this.videoTab(true);
+      el("videos").ontoggle = () => { if (!el("videos").open) this.dropVideo(); };
+      el("clipList").onchange = () => this.dropVideo();
+      el("sdBrowse").onclick = () => this.browseDay();
+      el("sdDay").onchange = () => this.videoTab(true);
+      el("sdList").onchange = () => this.selectTime(true);
+      el("sdSeek").oninput = () => this.selectTime(false);
+      el("clipPlay").onclick = () => this.openMovie(false);
+      el("sdPlay").onclick = () => this.openMovie(true);
+      el("clipDelete").onclick = async () => {
+        const clip = el("clipList").value;
+        if (!clip || !confirm("Delete this private Home Assistant clip? SD recordings will stay on the doorbell.")) return;
+        this.dropVideo();
+        try { await command(this.camera,"delete_clip",{clip}); this.fetch(); }
+        catch { el("videoInfo").textContent = "Could not delete clip."; }
+      };
       el("test").onclick = () => announce(this.camera, null, el("inline"));
       el("live").onclick = () => openInline(this.camera, el("inline"), false);
       el("photos").ontoggle = () => this.photo();
@@ -1305,6 +1429,7 @@
     }
     disconnectedCallback() {
       cards.delete(this);
+      this.dropVideo();
       this.cast?.abort();
       clearInterval(this.timer);
       this.dropAudio();
@@ -1580,6 +1705,109 @@
       }
       this.fetch("monitor", enabled ? { enabled, sounds, threshold } : { enabled });
     }
+    dropVideo() {
+      this.movieToken = Symbol();
+      if (this.movieUrl) URL.revokeObjectURL(this.movieUrl);
+      this.movieUrl = null;
+      const movie = this.$("movie");
+      if (!movie) return;
+      movie.pause();
+      movie.removeAttribute("src");
+      movie.load();
+      movie.hidden = this.$("videoSave").hidden = true;
+      this.$("videoSave").removeAttribute("href");
+    }
+
+    videoTab(sd) {
+      this.dropVideo();
+      const el = this.$;
+      this.sdMode = sd;
+      el("sdTab").disabled = sd;
+      el("localTab").disabled = !sd;
+      el("localTools").hidden = sd || !this.data.clips.length;
+      el("sdTools").hidden = !sd || !this.data.sd_linked;
+      for (const id of ["sdTimeline","sdList","sdSeek","sdPlay"]) el(id).hidden = true;
+      const now = new Date();
+      el("sdDay").max = new Date(now - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+      if (!el("sdDay").value) el("sdDay").value = el("sdDay").max;
+      el("videoInfo").textContent = sd ? this.data.sd_linked ? "Choose a date to read the SD card." :
+        "Open Settings → Devices & services → Tuya Intercom → ⋮ → Reconfigure to link SD playback." :
+        this.data.clips.length ? "Private HA clips · Administrators only" : "Tap Record in live view to save up to 60 seconds.";
+    }
+
+    async browseDay() {
+      const el = this.$;
+      if (!el("sdDay").value || !el("sdDay").checkValidity()) return;
+      this.videoTab(true);
+      const token = this.movieToken;
+      el("sdBrowse").disabled = true;
+      el("videoInfo").textContent = "Reading SD timeline…";
+      try {
+        const {rows} = await command(this.camera,"sd",{day:el("sdDay").value});
+        if (token !== this.movieToken) return;
+        this.rows = rows;
+        el("videoInfo").textContent = rows.length ? rows.length + " recordings · midnight to midnight" : "No recordings for this day.";
+        if (!rows.length) return;
+        const stamp = t => new Date(t*1000).toLocaleTimeString();
+        const midnight = new Date(el("sdDay").value+"T00:00:00").getTime()/1000;
+        el("sdList").replaceChildren(...rows.map(([a,b],i)=>new Option(stamp(a)+" – "+stamp(b),i)));
+        el("sdTimeline").replaceChildren(...rows.map(([a,b])=>{
+          const bar = document.createElement("i");
+          bar.style.left = (a-midnight)/864+"%";
+          bar.style.width = (b-a)/864+"%";
+          return bar;
+        }));
+        el("sdTimeline").hidden = el("sdList").hidden = el("sdPlay").hidden = false;
+        this.selectTime(true);
+      } catch {
+        if (token === this.movieToken) el("videoInfo").textContent = "Could not read SD card. Close live view, check storage and retry. Reconfigure if the login expired.";
+      } finally { el("sdBrowse").disabled = false; }
+    }
+
+    selectTime(reset) {
+      this.dropVideo();
+      const el = this.$, [a,b] = this.rows[+el("sdList").value];
+      const seek = el("sdSeek");
+      seek.hidden = b-a <= 60;
+      seek.max = b-a-1;
+      if (reset) seek.value = 0;
+      const pos = a + Number(seek.value);
+      el("sdPlay").textContent = "Open " + Math.min(b-pos,60) + "s from " + new Date(pos*1000).toLocaleTimeString();
+    }
+
+    async openMovie(sd) {
+      this.dropVideo();
+      const el = this.$, token = this.movieToken, owner = current()?.connection;
+      const valid = () => token === this.movieToken && this.isConnected && owner === current()?.connection;
+      try {
+        let item = this.data.clips.find(c=>c.id===el("clipList").value);
+        let time;
+        if (sd) {
+          const [start,end] = this.rows[+el("sdList").value];
+          time = start+Number(el("sdSeek").value);
+          el("videoInfo").textContent = "Reading recording from SD…";
+          item = await command(this.camera,"sd",{start,end,position:time});
+        } else time = Number(item.id.split("-")[0]);
+        if (!item?.size || item.size > 33554432) throw Error();
+        const parts = [];
+        for (let offset=0;offset<item.size;) {
+          if (!valid()) return;
+          el("videoInfo").textContent = "Loading · " + Math.floor(offset*100/item.size) + "%";
+          const data = await command(this.camera,"clip",{clip:item.id,offset});
+          const part = Uint8Array.from(atob(data.part),c=>c.charCodeAt(0));
+          if (!part.length || offset+part.length>item.size) throw Error();
+          parts.push(part);
+          offset += part.length;
+        }
+        if (!valid()) return;
+        this.movieUrl = URL.createObjectURL(new Blob(parts,{type:"video/mp4"}));
+        el("movie").src = el("videoSave").href = this.movieUrl;
+        el("videoSave").download = "doorbell-"+time+".mp4";
+        el("movie").hidden = el("videoSave").hidden = false;
+        el("videoInfo").textContent = (sd ? "SD · " : "HA · ") + new Date(time*1000).toLocaleString();
+      } catch { if (valid()) el("videoInfo").textContent = "Clip unavailable. Try again with live view closed."; }
+    }
+
     async fetch(action = "status", fields) {
       if (!this._hass || !this.camera || !current() || this.pendingAction) return;
       const version = ++this.version;
@@ -1597,6 +1825,21 @@
         const data = await command(this.camera, action, fields);
         if (this.version !== version || !this.isConnected) return;
         this.data = data;
+        el("videos").hidden = !data.admin || !Array.isArray(data.clips);
+        if (el("videos").hidden) {
+          this.videoKey = null;
+          this.sdMode = false;
+          this.dropVideo();
+        }
+        else {
+          const key = JSON.stringify([data.clips,data.sd_linked]);
+          if (key !== this.videoKey) {
+            this.videoKey = key;
+            el("clipList").replaceChildren(...data.clips.map(c=>new Option(new Date(Number(c.id.split("-")[0])*1000).toLocaleString()+" · "+(c.size/1048576).toFixed(1)+" MB",c.id)));
+            if (!this.sdMode || !data.sd_linked) this.videoTab(false);
+          }
+          el("clipCount").textContent = data.clips.length+"/10 HA" + (data.sd_linked ? " · SD linked" : "");
+        }
         this.answering(data);
         if (action === "test_voice") {
           el("answerError").textContent = "";
@@ -1671,6 +1914,9 @@
       } catch {
         if (this.version !== version || !this.isConnected) return;
         if (action === "status") {
+          this.dropVideo();
+          el("videos").hidden = true;
+          this.videoKey = this.sdMode = null;
           el("storage").textContent = "Linked doorbell unavailable";
           el("caption").clear();
           el("photo").removeAttribute("src");

@@ -22,6 +22,7 @@ from .const import CONF_SOURCE, DOMAIN
 from .incoming import relay
 from .monitor import Sentinel
 from .popup import bridge_server, discover, linked_device_id, paired_camera
+from .recordings import Recordings, inventory
 from .storage import card_status, control_entities, motion_update
 
 MAX_JPEG = 512 * 1024
@@ -61,6 +62,7 @@ class Door:
         self.gallery = gallery_store(hass, entry)
         self.saved = []
         self.sentinel = Sentinel(self)
+        self.video = Recordings(self)
         self.attendant = Attendant(self)
         self.capture = False
         self.photo_status = "Off"
@@ -111,6 +113,9 @@ class Door:
         return manager.device_map.get(device_id) if manager else None
 
     async def setup(self):
+        self.video.files = await self.hass.async_add_executor_job(
+            inventory, self.video.root
+        )
         await self.attendant.setup()
         stored = await self.gallery.async_load() or {}
         self.saved = stored.get("images", [])[:20]
@@ -123,6 +128,7 @@ class Door:
         )
 
     async def close(self, event=None):
+        await self.video.close()
         if self.audio_task:
             self.audio_task.cancel()
             await asyncio.gather(self.audio_task, return_exceptions=True)
@@ -208,6 +214,9 @@ class Door:
         )
         return {
             "storage": card_status(device),
+            "clips": self.video.files if user.is_admin else [],
+            "sd_linked": bool(self.entry.data.get("sd")),
+            "recording": self.video.status if user.is_admin else "",
             "controls": controls,
             "writable": [
                 key
@@ -280,6 +289,8 @@ def listen(hass, connection, msg):
         )
 
     def send(data):
+        if "pcm" in data:
+            door.video.audio_frame(connection, base64.b64decode(data["pcm"]))
         connection.send_message(websocket_api.event_message(key, data))
 
     async def run():
@@ -326,10 +337,22 @@ def listen(hass, connection, msg):
                 "end_cast",
                 "mail",
                 "delete_mail",
+                "record",
+                "record_status",
+                "record_stop",
+                "sd",
+                "clip",
+                "delete_clip",
             ]
         ),
         vol.Optional("enabled"): bool,
         vol.Optional("timestamp"): int,
+        vol.Optional("clip"): vol.All(str, vol.Length(max=40)),
+        vol.Optional("offset"): vol.All(int, vol.Range(min=0, max=33554432)),
+        vol.Optional("day"): vol.All(str, vol.Length(max=10)),
+        vol.Optional("start"): int,
+        vol.Optional("end"): int,
+        vol.Optional("position"): int,
         vol.Optional("pipeline"): vol.All(str, vol.Length(max=128)),
         vol.Optional("message"): vol.All(str, vol.Length(max=180)),
         vol.Optional("chime"): bool,
@@ -388,6 +411,41 @@ async def door_command(hass, connection, msg):
         return
     if action != "status" and not user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    if action in (
+        "record",
+        "record_status",
+        "record_stop",
+        "sd",
+        "clip",
+        "delete_clip",
+    ):
+        source = door.source
+        device_id = door.device_id or linked_device_id(hass, entity)
+
+        def allowed():
+            return (
+                user.is_admin
+                and check(entity, POLICY_CONTROL)
+                and check(entity, POLICY_READ)
+                and check(source, POLICY_READ)
+                and source == door.source
+                and entity == door.camera
+                and bool(device_id)
+                and device_id == door.device_id
+                and not door.video.closed
+            )
+
+        try:
+            if not door.resolve() or not allowed():
+                raise ValueError
+            result = await door.video.handle(connection, msg, allowed)
+            if not allowed():
+                raise ValueError
+        except Exception:  # noqa: BLE001 - keep recording and authorization errors private
+            connection.send_error(msg["id"], "unavailable", "Recording unavailable")
+            return
+        connection.send_result(msg["id"], result)
         return
     if action in ("browser_voice", "cast", "end_cast"):
         if action == "end_cast":

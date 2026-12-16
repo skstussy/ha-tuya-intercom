@@ -29,6 +29,93 @@ from .device_manager import cameras
 
 class TuyaIntercomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+    _gateway = None
+    _auth = None
+
+    def _linked_id(self):
+        from .popup import linked_device_id, paired_camera
+
+        registry = er.async_get(self.hass)
+        entry = self._get_reconfigure_entry()
+        if CONF_SOURCE not in entry.data:
+            return None
+        source = registry.async_get_entity_id("event", "tuya", entry.data[CONF_SOURCE])
+        camera = paired_camera(registry, source) if source else None
+        return linked_device_id(self.hass, camera) if camera else None
+
+    async def async_step_reconfigure(self, user_input=None):
+        """Authorize SD access separately, without changing the ring configuration."""
+        from .sd_access import REGIONS, begin
+
+        entry = self._get_reconfigure_entry()
+        if not (device := self._linked_id()):
+            return self.async_abort(reason="sd_unlinked")
+        if user_input:
+            if user_input.get("disconnect"):
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={"sd": None}
+                )
+            self._sd_device = device
+            self._sd_input = user_input
+            try:
+                self._gateway, self._auth, self._qr = await begin(self.hass, user_input)
+            except Exception:  # noqa: BLE001 - upstream failures may contain private session data
+                return self.async_abort(reason="sd_failed")
+            return await self.async_step_sd_scan()
+        fields = {
+            vol.Required("region", default="eu"): vol.In(REGIONS),
+            vol.Required("app_profile", default="tuya_smart"): vol.In(
+                {"tuya_smart": "Tuya Smart", "smart_life": "Smart Life"}
+            ),
+        }
+        if entry.data.get("sd"):
+            fields[vol.Optional("disconnect", default=False)] = bool
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=vol.Schema(fields)
+        )
+
+    async def async_step_sd_scan(self, user_input=None):
+        from homeassistant.helpers import selector
+
+        from .sd_access import finish
+
+        if not self._auth:
+            return self.async_abort(reason="sd_failed")
+        if user_input is None:
+            return self.async_show_form(
+                step_id="sd_scan",
+                data_schema=vol.Schema(
+                    {
+                        vol.Optional("qr_code"): selector.QrCodeSelector(
+                            selector.QrCodeSelectorConfig(
+                                data=self._qr,
+                                scale=5,
+                                error_correction_level=selector.QrErrorCorrectionLevel.QUARTILE,
+                            )
+                        )
+                    }
+                ),
+            )
+        try:
+            data = await finish(
+                self.hass, self._auth, self._gateway, self._sd_device, self._sd_input
+            )
+        except Exception:  # noqa: BLE001 - never return account or gateway details
+            return self.async_abort(reason="sd_failed")
+        finally:
+            self._gateway = self._auth = self._qr = None
+        if not data or self._sd_device != self._linked_id():
+            return self.async_abort(reason="sd_unlinked")
+        return self.async_update_reload_and_abort(
+            self._get_reconfigure_entry(), data_updates={"sd": data}
+        )
+
+    def async_remove(self):
+        if self._auth:
+            self._auth.cancel()
+        if self._gateway:
+            self.hass.async_add_executor_job(self._gateway.session.close)
+        super().async_remove()
 
     async def async_step_user(self, user_input: dict | None = None):
         events = {

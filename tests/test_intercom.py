@@ -6,6 +6,7 @@ import sys
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -85,7 +86,9 @@ with patch.dict(sys.modules, stub):
         incoming,
         linked,
         monitor,
+        recordings,
         replies,
+        sd_access,
         storage,
         stream_manager,
     )
@@ -93,6 +96,94 @@ with patch.dict(sys.modules, stub):
 
 def response(result=None, **kwargs):
     return Mock(**{"json.return_value": {"success": True, "result": result, **kwargs}})
+
+
+class RecordingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_qr_limits_inventory_to_paired_camera(self):
+        from dataclasses import make_dataclass
+
+        auth = AsyncMock()
+        auth.finish.return_value = make_dataclass("Account", ["uid"])("owner")
+        gateway = Mock()
+        hass = Mock()
+        hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+        gateway.device_connection_inventory_data.return_value = (
+            {"front": "first", "other": "second"},
+            {"front": "3.4", "other": "3"},
+            [{"devId": "front"}, {"devId": "other"}],
+        )
+        opts = {"region": "eu", "app_profile": "tuya_smart"}
+        data = await sd_access.finish(hass, auth, gateway, "front", opts)
+        self.assertEqual(data["device_local_keys"], {"front": "first"})
+        self.assertNotIn("other", str(data))
+        self.assertIsNone(await sd_access.finish(hass, auth, gateway, "wrong", opts))
+        with self.assertRaises(ValueError):
+            sd_access.request(data, "other", None, (), None)
+
+    def test_selected_day_and_excerpt(self):
+        day = datetime.now(UTC).date()
+        backend = Mock()
+        clip = {
+            "start": 100,
+            "end": 500,
+            "raw": {"encrypt": True, "uuid": "sample"},
+            "date": day.isoformat(),
+        }
+        backend.recordings_for_days.return_value = [(day, [clip, dict(clip, end=1)])]
+        self.assertEqual(
+            sd_access.browse(backend, "front", day, None), {(100, 500): clip}
+        )
+        backend.receive_clip.side_effect = lambda *args, **kwargs: args[5].write_bytes(
+            b"0000ftypTEST"
+        )
+        self.assertTrue(sd_access.excerpt(backend, "front", clip, 110, None))
+        call = backend.receive_clip.call_args
+        self.assertEqual(call.args[3:5], (110, 170))
+        self.assertTrue(call.kwargs["encrypted"])
+        self.assertFalse(call.args[5].exists())
+        with self.assertRaises(ValueError):
+            sd_access.excerpt(backend, "front", clip, 99, None)
+
+    def test_private_folder_and_chunk_limits(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            key = "1786540000-0123456789abcdef"
+            (root / (key + ".mp4")).write_bytes(bytes(recordings.CHUNK + 3))
+            (root / "unrelated.mp4").write_bytes(b"keep")
+            self.assertEqual(len(recordings.inventory(root)), 1)
+            self.assertEqual(
+                recordings.read_part(root, key, recordings.CHUNK), bytes(3)
+            )
+            with self.assertRaises(ValueError):
+                recordings.read_part(root, "../other", 0)
+            recordings.remove_files(root)
+            self.assertEqual((root / "unrelated.mp4").read_bytes(), b"keep")
+
+    async def test_camera_ownership_and_limit(self):
+        door = Mock()
+        door.hass.config.path.return_value = "test"
+        door.entry.entry_id = "sample"
+        library = recordings.Recordings(door)
+        library.owner = owner = object()
+        library.token = "token"
+        library.task = True
+        library.started = recordings.monotonic()
+        library.stop = asyncio.Event()
+        library.audio_frame(object(), b"wrong")
+        library.audio_frame(owner, b"door")
+        self.assertEqual(library.audio, b"door")
+        with self.assertRaises(ValueError):
+            await library.handle(
+                object(), {"action": "record_stop", "clip": "token"}, lambda: True
+            )
+        await library.handle(
+            owner, {"action": "record_stop", "clip": "token"}, lambda: True
+        )
+        self.assertTrue(library.stop.is_set())
+        library.task = None
+        library.files = [{}] * 10
+        with self.assertRaises(ValueError):
+            await library.start(owner, lambda: True)
 
 
 class IncomingTests(unittest.IsolatedAsyncioTestCase):

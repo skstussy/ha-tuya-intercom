@@ -21,6 +21,7 @@ from custom_components.tuya_intercom import (
     media_player,
     monitor,
     popup,
+    recordings,
 )
 from custom_components.tuya_intercom.linked import LinkedRingSensor
 
@@ -147,6 +148,42 @@ async def check_incoming(hass):
                     assert np.max(np.frombuffer(pcm, dtype="<i2")) > 1000
 
 
+async def check_video(hass):
+    """Finalize a real generated fragmented recording with and without camera audio."""
+    source = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=duration=2:size=320x180:rate=12",
+        "-c:v",
+        "mpeg4",
+        "-movflags",
+        "empty_moov+frag_keyframe+default_base_moof",
+        "-f",
+        "mp4",
+        "pipe:1",
+        stdout=asyncio.subprocess.PIPE,
+    )
+    video, _ = await source.communicate()
+    assert source.returncode == 0 and video
+    with TemporaryDirectory() as tmp:
+        from pathlib import Path
+
+        root = Path(tmp)
+        for n, pcm in enumerate((b"", b"\x00\x10" * 32000)):
+            key = "1797451000-0123456789abcde" + str(n)
+            items = await hass.async_add_executor_job(
+                recordings.save, root, key, video, pcm
+            )
+            assert len(items) == n + 1
+            part = await hass.async_add_executor_job(recordings.read_part, root, key, 0)
+            assert part[4:8] == b"ftyp" and (b"mp4a" in part) == bool(pcm)
+
+
 async def check_attendant(hass):
     """Exercise speech adapters, pickup, notice, private storage and deletion offline."""
     speaker = AsyncMock()
@@ -261,6 +298,7 @@ async def main():
         hass.state = CoreState.running
         await check_audio(hass)
         await check_incoming(hass)
+        await check_video(hass)
         await check_attendant(hass)
         source = "event.front_door_doorbell_picture"
         hass.states.async_set(source, "unknown")

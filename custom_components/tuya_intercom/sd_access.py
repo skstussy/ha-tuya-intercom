@@ -1,0 +1,145 @@
+"""Explicit QR setup and one-shot SD requests for one linked camera."""
+
+import json
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+REGIONS = {
+    "eu": "Central Europe",
+    "we": "Western Europe",
+    "us": "Western America",
+    "ea": "Eastern America",
+    "cn": "China",
+    "in": "India",
+    "sg": "Singapore",
+}
+
+
+def gateway_for(options):
+    from .sd_native.lib.native_gateway import NativeAppGatewayClient
+
+    if options["region"] not in REGIONS or options["app_profile"] not in (
+        "tuya_smart",
+        "smart_life",
+    ):
+        raise ValueError
+    return NativeAppGatewayClient(
+        region=options["region"], app_profile_id=options["app_profile"]
+    )
+
+
+async def begin(hass, options):
+    from .sd_native.lib.native_auth import NativeQrAuthorization
+
+    gateway = await hass.async_add_executor_job(gateway_for, options)
+
+    async def call(api, version, body):
+        return await hass.async_add_executor_job(gateway.call, api, version, body)
+
+    profile = gateway.app_profile
+    auth = NativeQrAuthorization(
+        call,
+        device_fingerprint=gateway.device_fingerprint,
+        qr_create_api=profile.qr_create_api,
+        qr_finish_api=profile.qr_finish_api,
+        qr_scheme=profile.qr_scheme,
+    )
+    try:
+        return gateway, auth, await auth.begin()
+    except BaseException:
+        await hass.async_add_executor_job(gateway.session.close)
+        raise
+
+
+async def finish(hass, auth, gateway, device, options):
+    try:
+        session = asdict(await auth.finish())
+        keys, versions, devices = await hass.async_add_executor_job(
+            gateway.device_connection_inventory_data, session
+        )
+        row = next((d for d in devices if d.get("devId") == device), None)
+        if not row or not keys.get(device):
+            return None
+        return {
+            "region": options["region"],
+            "app_profile": options["app_profile"],
+            "native_app_session": session,
+            "device_local_keys": {device: keys[device]},
+            "device_protocol_versions": {device: versions[device]}
+            if device in versions
+            else {},
+            "device_wake_capabilities": {
+                device: {
+                    "capability": row.get("wakeCapability", "unknown"),
+                    "direct": row.get("wakeDirect") is True,
+                    "lan_signaling_capable": row.get("lanSignalingCapable") is True,
+                    "sd_status_mqtt_dp": row.get("sdStatusMqttDp", ""),
+                    "sd_status_http_dp": row.get("sdStatusHttpDp", ""),
+                    "sd_status_lan_dp": row.get("sdStatusLanDp", ""),
+                }
+            },
+        }
+    finally:
+        await hass.async_add_executor_job(gateway.session.close)
+
+
+def browse(backend, device, day, cancel):
+    rows = backend.recordings_for_days(device, {}, {}, [day], cancel_event=cancel)
+    clips = {}
+    for item in rows[0][1]:
+        start, end = item["start"], item["end"]
+        if 0 < start < end and end - start <= 86400:
+            clips[(start, end)] = item
+    return clips
+
+
+def excerpt(backend, device, clip, position, cancel):
+    """Remux only a bounded excerpt. The original SD recording stays on the device."""
+    if not clip["start"] <= position < clip["end"]:
+        raise ValueError
+    end = min(clip["end"], position + 60)
+    raw = clip.get("raw", {})
+    encrypted = str(raw.get("encrypt")).lower() in ("1", "true") or bool(
+        raw.get("uuid") and (raw.get("encryptMD5") or raw.get("encrypt_md5"))
+    )
+    with TemporaryDirectory(prefix="intercom-sd-") as tmp:
+        path = Path(tmp) / "segment.mp4"
+        backend.receive_clip(
+            device,
+            {},
+            {},
+            position,
+            end,
+            path,
+            catalog_day=date.fromisoformat(clip["date"]),
+            encrypted=encrypted,
+            encryption_uuid=str(raw.get("uuid") or ""),
+            fragments_json=json.dumps(
+                {"fragments": [{"start": position, "end": end}]}, separators=(",", ":")
+            ),
+            cancel_event=cancel,
+        )
+        if not 12 <= path.stat().st_size <= 32 * 1024 * 1024:
+            raise ValueError
+        return path.read_bytes()
+
+
+def request(data, device, operation, args, cancel):
+    """All native dependencies and blocking I/O stay off HA's event loop."""
+    if (
+        not data
+        or device not in data.get("device_local_keys", {})
+        or data["region"] not in REGIONS
+    ):
+        raise ValueError
+    from .sd_native.lib.native_setup import build_recordings_backend
+
+    backend = build_recordings_backend(data)
+    try:
+        return operation(backend, device, *args, cancel)
+    finally:
+        close = getattr(backend, "close", None)
+        if close:
+            close()

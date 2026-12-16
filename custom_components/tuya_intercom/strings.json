@@ -6,7 +6,7 @@
         "description": "Treat each new Doorbell picture event as a possible press. Test with a physical press before relying on it. Your existing camera stays in Tuya.",
         "data": {
           "source": "Doorbell picture event or cloud setup",
-          "pulse_seconds": "Ring sensor duration in seconds (1–60)"
+          "pulse_seconds": "Ring sensor duration in seconds (1â€“60)"
         }
       },
       "cloud": {
@@ -17,6 +17,22 @@
           "access_secret": "Access Secret",
           "endpoint": "Project data center",
           "device_id": "Device ID (optional)"
+        }
+      },
+      "reconfigure": {
+        "title": "SD card playback",
+        "description": "Choose the account that owns the linked camera. The next step asks the mobile app for account access. Home Assistant stores the session and this doorbell’s local key. Protect your backups. Disconnect removes this local link and keeps recordings.",
+        "data": {
+          "region": "Account region",
+          "app_profile": "Mobile app",
+          "disconnect": "Disconnect SD access"
+        }
+      },
+      "sd_scan": {
+        "title": "Approve SD access",
+        "description": "Scan with the selected Tuya app, approve sign-in there, then submit. Keep the QR code private.",
+        "data": {
+          "qr_code": "Scan with the Tuya app"
         }
       }
     },
@@ -29,7 +45,10 @@
       "api_error": "Tuya returned error {code}. Check your project API subscriptions, data center and Home Assistant clock."
     },
     "abort": {
-      "already_configured": "This source is already configured."
+      "already_configured": "This source is already configured.",
+      "sd_unlinked": "The linked camera could not be verified. Check the Tuya account and the paired camera.",
+      "sd_failed": "Tuya authorization failed. Check the region and app and try a fresh code.",
+      "reconfigure_successful": "SD access updated."
     }
   }
 }
