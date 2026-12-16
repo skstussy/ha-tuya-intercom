@@ -841,7 +841,7 @@
       };
       const watchdog = ms => {
         clearTimeout(alt.timer);
-        alt.timer = setTimeout(() => finish("Tuya audio timed out."), ms);
+        alt.timer = setTimeout(() => finish(direct ? "Direct audio timed out waiting for Home Assistant." : "Tuya audio timed out."), ms);
       };
       this.tuyaAudio.textContent = "Stop Tuya audio";
       label(direct ? "Connecting directly to the doorbell…" : "Checking Tuya audio…");
@@ -868,18 +868,22 @@
               setup:"Loading the native reader",
               config:"Checking the linked camera",
               decoder:"Starting the audio decoder",
-              session:"Connecting to the camera",
+              session:failed ? "Camera connection failed" : "Connecting to the camera",
+              reconnecting:data.reason === "stalled" ? "Audio timed out · Reconnecting…" : "Camera disconnected · Reconnecting…",
+              disconnected:"Camera disconnected",
+              stalled:"Camera connected · Audio packets timed out",
+              connection_timeout:"Camera connection timed out",
               preview:"Starting the native preview",
               waiting:failed ? "Camera connected but sent no audio packets" : "Camera connected · Waiting for audio",
               packets:"Camera sent packets without usable audio",
-              decode:"Decoding the camera audio",
-              audio:"Camera audio stopped"
+              decode:failed ? "Unable to decode camera audio" : "Decoding the camera audio"
             })[data.stage];
             if (failed) return finish("Direct audio ended · " + (step || "Connection unavailable"));
+            if (data.stage === "reconnecting") watchdog(40000);
             label("Direct audio · " + (step || "Connecting…"));
             return;
           }
-          if (data.state === "ended") return finish(direct ? "Direct audio ended." : "Tuya audio ended.");
+          if (data.state === "ended") return finish(direct ? "Direct audio reached its 2-minute limit. Tap Direct audio to listen again." : "Tuya audio ended.");
           if (data.state === "failed") return finish(alt.errors.join(" · ") || "Tuya audio unavailable.");
           if (!data.pcm) {
             if (data.state !== "connecting") alt.errors.push(source + (data.state === "no_audio" ? " no audio" : " unavailable"));
@@ -1318,6 +1322,7 @@
     if (document.hidden || !slot.isConnected || !current()?.states?.[camera] || !camera.startsWith("camera.") || !dashboard(current())) return;
     clearCall(camera, "Opened", pending.get(camera)?.slot === slot);
     if (active?.camera === camera && active.parentNode === slot) return;
+    broadcast?.abort();
     active?.dismiss();
     for (const card of cards) if (card.camera === camera) card.clearBridge();
     active = document.createElement("tuya-intercom-view");
@@ -1651,6 +1656,7 @@
             <section>
               <p id="answerInfo" role="status"></p>
               <label>Local voice pipeline<select id="pipeline"></select></label>
+              <p>For an indoor check, open Live view and Listen on this screen. Leave Talk off. With Live view closed, the test uses Home Assistant’s own WebRTC connection.</p>
               <button id="voiceTest">Test voice at door</button>
               <div class="bar split">WebRTC announcement</div>
               <p>Send the selected voice through the Talk connection without opening your microphone. Leave blank for a short voice test.</p>
@@ -1779,7 +1785,9 @@
       };
       el("answerOff").onclick = () => this.fetch("answer", {enabled:false, delivery:this.data.answer.delivery});
       el("voiceTest").onclick = () => {
+        if (this.cast) return this.cast.abort();
         if (window.confirm("Play a short voice test at the door using the current speaker volume?")) {
+          if (active?.camera === this.camera) return this.speak(false, true);
           this.fetch("test_voice", {pipeline:el("pipeline").value});
         }
       };
@@ -1952,7 +1960,7 @@
         }
       }
     }
-    async speak(chime = false) {
+    async speak(chime = false, test = false) {
       const el = this.$, camera = this.camera, owner = current()?.connection;
       const pipeline = el("pipeline").value;
       const status = el(chime ? "chimeState" : "castState");
@@ -1960,10 +1968,21 @@
         status.textContent = "Finish any active call first.";
         return;
       }
+      const view = active?.camera === camera ? active : null;
+      const preview = view?.preview;
+      const sender = preview?.sender;
+      const ready = () => view === active && view.isConnected && !view.call &&
+        view.preview === preview && sender?.replaceTrack && preview.sender === sender &&
+        !preview.signal.aborted && preview.peer.connectionState === "connected" && !sender.track;
+      if (view && !ready()) {
+        status.textContent = "Live view needs a connected WebRTC Talk channel. Wait for video or close Live view to test.";
+        return;
+      }
       const session = broadcast = this.cast = new AbortController();
       session.path = viewPath();
       const signal = session.signal;
-      let context, source, destination, renew, finish, reserved = false;
+      let context, source, destination, renew, finish, reserved = false, attached = false;
+      preview?.signal.addEventListener("abort", () => session.abort(), {once:true, signal});
       const complete = message => {
         if (signal.aborted) return;
         session.result = message;
@@ -1975,16 +1994,19 @@
         clearTimeout(timeout);
         clearInterval(renew);
         clearTimeout(finish);
+        if (attached) sender.replaceTrack(null).catch(() => {});
         destination?.stream.getTracks().forEach(track => track.stop());
         source?.disconnect();
         context?.close().catch(() => {});
         if (reserved && current()?.connection === owner) command(camera, "end_cast").catch(() => {});
         this.cast = broadcast = null;
+        el("voiceTest").textContent = "Test voice at door";
         el("cast").textContent = "Speak via WebRTC";
         el("castChime").textContent = "WebRTC chime";
         status.textContent = session.result || "Stopped";
       }, {once:true});
       el("cast").textContent = "Stop sending";
+      el("voiceTest").textContent = "Stop sending";
       el("castChime").textContent = "Stop sending";
       status.textContent = chime ? "Preparing chime…" : "Preparing voice…";
       try {
@@ -1993,7 +2015,7 @@
         if (signal.aborted) return;
         const route = await routeFor(camera);
         if (!route.allowed || !route.stream || signal.aborted) return fail();
-        const clip = await command(camera, "browser_voice", chime ? {chime:true} : {pipeline, message:el("castText").value.trim()});
+        const clip = await command(camera, "browser_voice", chime ? {chime:true} : {pipeline, message:test ? "" : el("castText").value.trim()});
         if (signal.aborted) return;
         const audio = await context.decodeAudioData(Uint8Array.from(atob(clip.wav), c => c.charCodeAt(0)).buffer);
         if (signal.aborted) return;
@@ -2008,14 +2030,22 @@
         source.buffer = audio;
         source.connect(destination);
         status.textContent = "Connecting to the door…";
-        await bridge(current(), latest.stream, signal, () => {
+        const play = () => {
           if (signal.aborted || document.hidden || !this.isConnected || context.state !== "running") return fail();
           source.onended = () => {
-            if (!signal.aborted) finish = setTimeout(() => complete("Sent via WebRTC. Check sound at the door."), 4000);
+            if (!signal.aborted) finish = setTimeout(() => complete(view ? "Sent through Live view." : "Sent via WebRTC."), view ? 600 : 4000);
           };
-          status.textContent = chime ? "Sending chime over WebRTC…" : "Sending voice over WebRTC…";
+          status.textContent = view ? "Sending through Live view…" : chime ? "Sending chime over WebRTC…" : "Sending voice over WebRTC…";
           source.start(context.currentTime + 1);
-        }, fail, {stream:destination.stream});
+        };
+        if (view) {
+          if (!ready() || view.route?.stream !== latest.stream || owner !== current()?.connection) return fail();
+          attached = true;
+          await sender.replaceTrack(destination.stream.getAudioTracks()[0]);
+          play();
+        } else {
+          await bridge(current(), latest.stream, signal, play, fail, {stream:destination.stream});
+        }
       } catch { fail(); }
     }
     dropAudio() {
@@ -2430,7 +2460,7 @@
         this.answering(data);
         if (action === "test_voice") {
           el("answerError").textContent = "";
-          el("answerInfo").textContent = "Bridge fetched the test. If it was silent, try Speak via WebRTC.";
+          el("answerInfo").textContent = "Home Assistant sent the voice test via WebRTC.";
         }
         if (action === "answer" || action === "delete_mail") el("answerError").textContent = "";
         if (action !== "status") el("error").textContent = "";

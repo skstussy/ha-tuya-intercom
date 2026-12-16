@@ -18,6 +18,17 @@ const hass = root.hass = {
     if (msg.type === "auth/sign_path") return {path:msg.path};
     if (msg.type === "tuya_intercom/talk_route") return {allowed:true,stream:"front"};
     commands.push(msg.action);
+    if (msg.action === "browser_voice") {
+      if (msg.message || msg.pipeline !== "jarvis") throw Error("wrong test message");
+      const wav = new ArrayBuffer(44+8000);
+      const data = new DataView(wav);
+      const tag = (at,s) => [...s].forEach((v,i)=>data.setUint8(at+i,v.charCodeAt(0)));
+      tag(0,"RIFF"); tag(8,"WAVEfmt "); tag(36,"data");
+      for (const [at,n] of [[4,8036],[16,16],[24,8000],[28,16000],[40,8000]]) data.setUint32(at,n,true);
+      for (const [at,n] of [[20,1],[22,1],[32,2],[34,16]]) data.setUint16(at,n,true);
+      for (let i=0;i<4000;i++) data.setInt16(44+2*i,9000*Math.sin(2*Math.PI*440*i/8000),true);
+      return {wav:btoa(String.fromCharCode(...new Uint8Array(wav)))};
+    }
     return {storage:{state:"Ready"},images:[],sounds:[],selected:[],sentinel:"Off"};
   }
 };
@@ -151,6 +162,16 @@ async function waitFor(test, stage) {
   volume(42);
   if (requests || view.levels.hidden || !view.localMic.hidden || player.volume!==.42 ||
       view.percent.textContent!=="42%") throw Error("listening volume without mic");
+  card.$("pipeline").replaceChildren(new Option("Jarvis","jarvis"));
+  card.$("castText").value = "must not be used";
+  window.confirm = () => true;
+  card.$("voiceTest").click();
+  await waitFor(()=>audibleFrames > 10 && preview.sender.track,"voice test over existing Talk sender");
+  const testTrack = preview.sender.track;
+  await waitFor(()=>!card.cast && !preview.sender.track,"voice test detached");
+  if (requests || offers!==1 || testTrack.readyState!=="ended" || player.paused || player.muted ||
+      commands.includes("talk") || !commands.includes("end_cast")) throw Error("voice test hijacked Talk");
+  audibleFrames = 0;
   const beforeTalk = videoFrames();
   view.talk.click();
   await waitFor(()=>view.call?.live, "Talk connection");
@@ -228,10 +249,18 @@ async function waitFor(test, stage) {
     "direct PCM and ongoing Talk");
   if (subscribed!==1 || !player.muted || !mic.enabled || offers!==1 ||
       view.alternate.gain.gain.value.toFixed(2)!=="0.33") throw Error("automatic direct audio handoff");
+  view.talk.click();
+  await waitFor(()=>!preview.sender.track,"release Talk before announcement");
+  const beforeVoice = audibleFrames;
+  card.$("voiceTest").click();
+  await waitFor(()=>audibleFrames>beforeVoice+10 && preview.sender.track, "Jarvis with Direct audio");
+  if (subscribed!==1 || released || offers!==1 || requests!==2 || !view.alternate?.direct) throw Error("voice interrupted Direct audio");
+  const lastTrack = preview.sender.track;
   view.close.click();
+  if (card.cast || lastTrack.readyState!=="ended") throw Error("End call left voice running");
   if (released!==1 || peak !== 1 || connections || !commands.includes("end") ||
       mic.readyState !== "ended") throw Error("release");
-  report.textContent = "PASS · two Talks, one offer · PCMU 440 Hz · return "+returnHz+" Hz · direct PCM 1250 Hz · " + label;
+  report.textContent = "PASS · Jarvis and two Talks, one offer · PCMU 440 Hz · return "+returnHz+" Hz · direct PCM 1250 Hz · " + label;
 })().catch(e=>report.textContent="FAIL · "+e.message).finally(()=>{
   clearInterval(timer);
   cameraTrack.stop();

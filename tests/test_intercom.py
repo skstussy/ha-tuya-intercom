@@ -315,6 +315,37 @@ class PhoneTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DirectTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_retry_once_after_audio_with_no_overlapping_workers(self):
+        releases = []
+        messages = []
+
+        def submit(worker, data, device, queue, cancel, progress):
+            assert all(flag.is_set() for flag in releases)
+            releases.append(cancel)
+            queue.append(b"voice")
+            progress["stage"] = "audio"
+            return asyncio.create_task(asyncio.sleep(0))
+
+        hass = SimpleNamespace(async_add_executor_job=submit)
+        await direct_audio.relay(hass, {}, "front", lambda: True, messages.append)
+        self.assertEqual(len(releases), 2)
+        self.assertTrue(all(flag.is_set() for flag in releases))
+        self.assertEqual(messages[2]["stage"], "reconnecting")
+        self.assertEqual(messages[2]["reason"], "disconnected")
+        self.assertEqual(messages[-1]["stage"], "disconnected")
+        self.assertEqual(messages[-1]["state"], "failed")
+
+    async def test_direct_startup_timeout_never_retries(self):
+        def submit(worker, data, device, queue, cancel, progress):
+            progress["stage"] = "connection_timeout"
+            return asyncio.create_task(asyncio.sleep(0))
+
+        hass = SimpleNamespace(async_add_executor_job=Mock(side_effect=submit))
+        messages = []
+        await direct_audio.relay(hass, {}, "front", lambda: True, messages.append)
+        hass.async_add_executor_job.assert_called_once()
+        self.assertEqual(messages[-1]["stage"], "connection_timeout")
+
     async def test_direct_audio_requires_grant_and_cancels_worker(self):
         stopped = asyncio.Event()
 

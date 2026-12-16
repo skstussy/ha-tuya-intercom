@@ -6,7 +6,9 @@ import math
 import secrets
 import struct
 import wave
+from contextlib import asynccontextmanager
 from datetime import timedelta
+from importlib import import_module
 from time import monotonic
 from urllib.parse import urljoin
 
@@ -38,13 +40,26 @@ def speaker_pcm(pcm):
     return bytes(RATE * 2) + pcm + bytes(RATE * 2 * 4)
 
 
+def scale_pcm(pcm, volume):
+    samples = (round(v * volume) for (v,) in struct.iter_unpack("<h", pcm))
+    return struct.pack(f"<{len(pcm) // 2}h", *samples)
+
+
 def clip_wave(pcm, volume):
     data = io.BytesIO()
     with wave.open(data, "wb") as output:
         output.setparams((1, 2, RATE, 0, "NONE", "NONE"))
-        samples = (round(v * volume) for (v,) in struct.iter_unpack("<h", pcm))
-        output.writeframes(struct.pack(f"<{len(pcm) // 2}h", *samples))
+        output.writeframes(scale_pcm(pcm, volume))
     return data.getvalue()
+
+
+@asynccontextmanager
+async def talk_link(hass, target):
+    module = await hass.async_add_executor_job(
+        import_module, ".voice_peer", __package__
+    )
+    async with module.voice_link(async_get_clientsession(hass), target) as peer:
+        yield peer
 
 
 class ClipView(HomeAssistantView):
@@ -153,13 +168,8 @@ class DoorSpeaker(MediaPlayerEntity):
         failure = "Unable to prepare the local speaker clip"
         try:
             pcm = await self.load(media_id)
-            # A conversation already holds the camera open. Long silence there
-            # would discard the beginning of the visitor's answer.
-            if not kwargs.get("active_conversation"):
+            if not kwargs.get("via_talk") and not kwargs.get("active_conversation"):
                 pcm = speaker_pcm(pcm)
-            clip = await self.hass.async_add_executor_job(
-                clip_wave, pcm, self.volume_level
-            )
             failure = "No verified go2rtc stream for this doorbell"
             target = await self.resolve()
             if not target or target != kwargs.get("expected_target", target):
@@ -168,6 +178,34 @@ class DoorSpeaker(MediaPlayerEntity):
                 if kwargs.get("require_delivery"):
                     raise ValueError
                 return
+            if kwargs.get("via_talk"):
+                failure = "Unable to send voice through the WebRTC Talk channel"
+                if not self.volume_level:
+                    raise ValueError
+                scaled = await self.hass.async_add_executor_job(
+                    scale_pcm, pcm, self.volume_level
+                )
+
+                async def speak(peer):
+                    if (
+                        await self.resolve() != target
+                        or self.door.talk_until > monotonic()
+                    ):
+                        raise ValueError
+                    self.door.silence_until = monotonic() + len(pcm) / (RATE * 2) + 4
+                    await peer.play(scaled, self.playing)
+
+                if peer := kwargs.get("talk_peer"):
+                    await speak(peer)
+                else:
+                    async with talk_link(self.hass, target) as peer:
+                        await speak(peer)
+                return
+            clip = await self.hass.async_add_executor_job(
+                clip_wave, pcm, self.volume_level
+            )
+            if self.playing.is_set() or self.door.talk_until > monotonic():
+                raise ValueError
             self.hass.data.setdefault(CLIPS, {})[token] = clip
             failure = "Unable to sign the temporary speaker clip"
             path = async_sign_path(

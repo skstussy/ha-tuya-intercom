@@ -4,26 +4,24 @@ import asyncio
 import base64
 import struct
 from time import monotonic, time
-from urllib.parse import urljoin
 
-from aiohttp import ClientTimeout
 from homeassistant.components import assist_pipeline, stt, tts
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import direct_audio
 from .clips import TEST_SOUND
 from .const import DOMAIN
-from .media_player import clip_wave
-from .monitor import pcm_reader
+from .media_player import clip_wave, talk_link
 from .popup import SIGNAL
 from .replies import GREETING, NOTICE, OFFER, reply
 
 WAIT = 20
+RETURN_WAIT = 4
 LIMIT = 10
 
 
@@ -108,6 +106,7 @@ class Attendant:
         self.camera = None
         self.target = None
         self.speaking = False
+        self.peer = None
 
     async def setup(self):
         saved = await self.store.async_load() or {}
@@ -219,38 +218,104 @@ class Attendant:
                 self.target = await speaker.resolve()
                 if not self.target:
                     raise ValueError
-                server, alias = self.target
-                async with async_get_clientsession(self.hass).get(
-                    urljoin(server, "api/stream.mp4"),
-                    params={"src": alias, "audio": "opus,pcma,pcmu,aac,pcm,pcml,mp3"},
-                    timeout=ClientTimeout(total=None, sock_connect=8, sock_read=12),
-                    allow_redirects=False,
-                ) as response:
-                    if response.status != 200:
-                        raise ValueError
-                    async with pcm_reader(response.content) as reader:
-                        async with asyncio.timeout(12):
-                            await reader.readexactly(3200)
-                        async with asyncio.TaskGroup() as group:
-                            stream = group.create_task(self.pump(reader))
-                            try:
-                                await self.conversation()
-                            finally:
-                                stream.cancel()
+                self.status = "Connecting WebRTC Talk"
+                async with talk_link(self.hass, self.target) as peer:
+                    self.peer = peer
+                    await self.listen_and_answer(peer)
             self.status = "Ready"
         except Exception:  # noqa: BLE001 - never expose speech or signed URLs
             self.status = "Failed · " + self.status
         finally:
             self.window = None
             self.target = None
+            self.peer = None
 
-    async def pump(self, reader):
-        """Discard frames during prompts. Each collection window has a hard bound."""
-        while True:
-            async with asyncio.timeout(10):
-                packet = await reader.readexactly(3200)
-            if self.window is not None:
-                self.window.put_nowait(packet)
+    async def listen_and_answer(self, peer):
+        """Use one peer for the entire call. Choose one source before greeting."""
+        self.status = "Checking WebRTC audio"
+        ready = asyncio.Event()
+        direct = False
+        partial = bytearray()
+        window = None
+
+        def feed(packet):
+            nonlocal window
+            if not packet:
+                return
+            ready.set()
+            # Never carry a partial frame across prompts or recording boundaries.
+            if window is not self.window:
+                window = self.window
+                partial.clear()
+            if window is None:
+                return
+            partial.extend(packet)
+            while len(partial) >= 3200:
+                window.put_nowait(bytes(partial[:3200]))
+                del partial[:3200]
+
+        async with asyncio.TaskGroup() as group:
+            incoming = group.create_task(
+                peer.receive(lambda pcm: None if direct else feed(pcm))
+            )
+            native = None
+            try:
+                try:
+                    async with asyncio.timeout(RETURN_WAIT):
+                        await ready.wait()
+                except TimeoutError:
+                    self.status = "Connecting Direct audio"
+                    direct = True
+                    ready.clear()
+                    native = group.create_task(self.direct_input(feed))
+                    async with asyncio.timeout(35):
+                        await ready.wait()
+                self.check()
+                await self.conversation()
+            finally:
+                incoming.cancel()
+                if native:
+                    native.cancel()
+
+    async def direct_input(self, feed):
+        """Respect exclusive ownership of the linked camera and release on pickup."""
+        door = self.door
+        device = door.device_id
+        data = door.video.sd_cache or door.entry.data.get("sd") or {}
+        if (
+            not device
+            or device not in data.get("device_local_keys", {})
+            or door.sd_blocker()
+            or (door.audio_task and not door.audio_task.done())
+        ):
+            raise ValueError
+        owner = asyncio.current_task()
+        door.audio_task = owner
+        door.direct_audio = True
+
+        def allowed():
+            return (
+                door.audio_task is owner
+                and not door.video.closed
+                and self.pipeline
+                and door.camera == self.camera
+                and door.device_id == device
+                and door.talk_until <= monotonic()
+            )
+
+        def status(event):
+            if event.get("state") == "failed":
+                self.status = "Direct audio unavailable"
+
+        try:
+            await direct_audio.relay(
+                self.hass, data, device, allowed, status, on_pcm=feed
+            )
+            raise ValueError
+        finally:
+            if door.audio_task is owner:
+                door.audio_task = None
+                door.direct_audio = False
 
     async def collect(self, message=False):
         self.check()
@@ -260,7 +325,8 @@ class Attendant:
         quiet = heard = 0
         try:
             for _ in range(300 if message else 80):
-                packet = await self.window.get()
+                async with asyncio.timeout(10):
+                    packet = await self.window.get()
                 data.extend(packet)
                 energy = sum(s * s for (s,) in struct.iter_unpack("<h", packet))
                 if energy > 1600 * 220**2:
@@ -302,7 +368,7 @@ class Attendant:
             raise ValueError
         media = self.prompt(pipe, "Hello. This is a doorbell speaker test.")
         await speaker.async_play_media(
-            "music", media, require_delivery=True, expected_target=target
+            "music", media, require_delivery=True, expected_target=target, via_talk=True
         )
 
     async def browser_voice(self, pipeline, message, *, chime=False):
@@ -339,7 +405,8 @@ class Attendant:
                 media,
                 require_delivery=True,
                 expected_target=self.target,
-                active_conversation=True,
+                via_talk=True,
+                talk_peer=self.peer,
             )
         finally:
             self.speaking = False

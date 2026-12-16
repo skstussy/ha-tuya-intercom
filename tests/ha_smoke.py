@@ -261,12 +261,42 @@ async def check_attendant(hass):
         speaker.async_play_media.assert_not_awaited()
         await service.test_voice("test")
         speaker.async_play_media.assert_awaited_once()
+        assert speaker.async_play_media.call_args.kwargs["via_talk"]
+        linked.device_id = "door"
+        linked.video = SimpleNamespace(
+            sd_cache={"device_local_keys": {"door": "test"}}, closed=False
+        )
+        linked.audio_task = None
+        linked.sd_blocker = Mock(return_value=None)
+        peer = AsyncMock()
+        service.peer = peer
+
+        async def relay(h, data, device, allowed, status, *, on_pcm):
+            assert allowed() and device == "door"
+            on_pcm(bytes(2560))
+            await asyncio.Event().wait()
+
+        async def greet():
+            assert linked.direct_audio
+            await service.say("test")
+            assert speaker.async_play_media.call_args.kwargs["talk_peer"] is peer
+
+        with (
+            patch.object(answer, "RETURN_WAIT", 0.01),
+            patch.object(direct_audio, "relay", side_effect=relay),
+            patch.object(service, "conversation", side_effect=greet) as conversation,
+        ):
+            service.target = speaker.resolve.return_value
+            await service.listen_and_answer(peer)
+            conversation.assert_awaited_once()
+            assert not linked.direct_audio and linked.audio_task is None
+        speaker.async_play_media.reset_mock()
         speaker.load.return_value = b"\x01\x02" * 8000
         assert (await service.browser_voice("test", "Hello")).startswith("UklG")
         assert tts_id.call_args.args[1] == "Hello"
         assert (await service.browser_voice(None, "", chime=True)).startswith("UklG")
         speaker.load.assert_awaited_with(media_player.TEST_SOUND)
-        speaker.async_play_media.assert_awaited_once()
+        speaker.async_play_media.assert_not_awaited()
         assert not service.messages
         tts_id.reset_mock()
         service.target = speaker.resolve.return_value

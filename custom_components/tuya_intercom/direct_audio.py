@@ -90,8 +90,12 @@ async def capture(transport, queue, cancel, progress=None):
         progress["stage"] = "decoder"
         decoder = Decoder()
         progress["stage"] = "session"
-        async with asyncio.timeout(22):
-            await transport.connect(media=True)
+        try:
+            async with asyncio.timeout(22):
+                await transport.connect(media=True)
+        except TimeoutError:
+            progress["stage"] = "connection_timeout"
+            raise
         if cancel.is_set():
             return
         # Discard video locally. No SD playback, speaker or device-setting writes.
@@ -111,14 +115,15 @@ async def capture(transport, queue, cancel, progress=None):
                 continue
             if not frame.is_audio:
                 continue
-            if progress["stage"] != "audio":
-                progress["stage"] = "decode"
+            progress["stage"] = "decode"
             for block in decoder.decode(frame):
                 pcm.extend(block)
                 while len(pcm) >= 2560:
                     progress["stage"] = "audio"
                     queue.append(bytes(pcm[:2560]))
                     del pcm[:2560]
+            if progress.get("received"):
+                progress["stage"] = "audio"
     finally:
         await transport.close()
 
@@ -150,12 +155,23 @@ def worker(data, device, queue, cancel, progress):
         api.close()
 
 
-async def relay(hass, data, device, allowed, send):
-    cancel = Event()
-    queue = deque(maxlen=5)
+async def relay(hass, data, device, allowed, send, *, on_pcm=None):
+    """Retry one established stream within the original subscription and deadline."""
     if not allowed():
         return
     send({"source": "direct", "state": "connecting"})
+    for attempt in range(2):
+        retry = await _attempt(hass, data, device, allowed, send, on_pcm, attempt == 0)
+        if not retry or not allowed():
+            return
+        await asyncio.sleep(1)
+        if not allowed():
+            return
+
+
+async def _attempt(hass, data, device, allowed, send, on_pcm, can_retry):
+    cancel = Event()
+    queue = deque(maxlen=5)
     progress = {"stage": "setup"}
     prior = "setup"
     pending = hass.async_add_executor_job(worker, data, device, queue, cancel, progress)
@@ -170,16 +186,36 @@ async def relay(hass, data, device, allowed, send):
             if not queue:
                 await asyncio.sleep(0.04)
                 continue
-            send(
-                {
-                    "source": "direct",
-                    "pcm": base64.b64encode(queue.popleft()).decode("ascii"),
-                }
-            )
+            packet = queue.popleft()
+            progress["received"] = True
+            if on_pcm:
+                on_pcm(packet)
+            else:
+                send(
+                    {
+                        "source": "direct",
+                        "pcm": base64.b64encode(packet).decode("ascii"),
+                    }
+                )
             deadline = loop.time() + 6
             await asyncio.sleep(0.075)
-        if allowed():
-            send({"source": "direct", "state": "failed", "stage": progress["stage"]})
+        if not allowed():
+            return False
+        stage = progress["stage"]
+        if progress.get("received") and stage != "decode":
+            stage = "disconnected" if pending.done() else "stalled"
+            if can_retry:
+                send(
+                    {
+                        "source": "direct",
+                        "state": "connecting",
+                        "stage": "reconnecting",
+                        "reason": stage,
+                    }
+                )
+                return True
+        send({"source": "direct", "state": "failed", "stage": stage})
+        return False
     finally:
         cancel.set()
         # Keep resource ownership until the worker closes its P2P transport.
