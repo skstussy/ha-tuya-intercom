@@ -251,7 +251,7 @@
       #meter i:is(:first-child,:last-child){height:50%}
       #meter i:is(:nth-child(2),:nth-child(4)){height:78%}
       #talk[data-mic=on] #mic{filter:drop-shadow(0 0 3px #ffc6cf88)}
-      footer{display:flex;align-items:center;gap:9px;padding:11px 16px}
+      footer{display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:11px 16px}
       #note{margin:0;color:#c0cedb;font-size:13px;flex:1;min-width:0}
       footer button{border:1px solid #ffffff21;white-space:nowrap;min-height:42px;padding:0 12px;font-size:13px}
       @media(hover:hover){.dock button:enabled:hover{box-shadow:inset 0 0 0 1px #ffffff80}}
@@ -299,6 +299,8 @@
       </div>
       <footer>
         <p id="note" role="status">Checking two-way audio…</p>
+        <button id="pauseMic" hidden aria-pressed="false">Mute mic</button>
+        <button id="directAudio" hidden title="Try a separate connection to the doorbell microphone via your linked Tuya app">Direct audio</button>
         <button id="tuyaAudio" hidden>Try Tuya audio</button>
         <button id="retry" hidden>Retry video</button>
       </footer>
@@ -324,6 +326,16 @@
         this.sound(!this.muted);
       };
       this.talk.onclick = () => this.call ? this.stop() : this.start();
+      this.pauseMic.onclick = () => {
+        const session = this.call;
+        if (!session?.live || !session.track || session.track.readyState === "ended") return;
+        session.paused = !session.paused;
+        session.track.enabled = !session.paused;
+        session.lastInput = session.lastSent = Date.now();
+        this.note.textContent = session.paused ? "Microphone muted · Listening unchanged" : "Microphone on";
+        this.controls();
+      };
+      this.directAudio.onclick = () => this.tryAudio(true);
       this.rec.onclick = () => this.recording ? this.stopRecording() : this.recordClip();
       this.tuyaAudio.onclick = () => this.tryAudio();
       this.retry.onclick = () => this.load();
@@ -344,6 +356,8 @@
         if (this.isConnected && owner === connection) {
           this.rec.hidden = !data?.admin || !Array.isArray(data.clips);
           this.canCheck = !!data?.admin;
+          this.hasDirect = !!(data?.admin && data.sd_linked);
+          this.updateAudioButtons();
           this.recFull = data?.clips?.length >= 10;
           this.updateStatus();
         }
@@ -605,9 +619,18 @@
 
     audioMessage(text) {
       if (this.alternate) return;
-      this.tuyaAudio.hidden = !this.route?.allowed || !/No incoming audio|No audio packets|No sound detected/.test(text);
+      this.audioIssue = /No incoming audio|No audio packets|No sound detected|Sound blocked/.test(text);
+      this.updateAudioButtons();
       this.incomingAudio.hidden = !text;
       if (this.incomingAudio.textContent !== text) this.incomingAudio.textContent = text;
+    }
+
+    updateAudioButtons() {
+      const direct = this.alternate?.direct;
+      this.directAudio.hidden = this.alternate ? !direct :
+        !(this.hasDirect && this.route?.allowed && (this.audioIssue || this.call?.live || !this.muted));
+      this.directAudio.textContent = direct ? "Stop direct audio" : "Direct audio";
+      this.tuyaAudio.hidden = this.alternate ? !!direct : !this.route?.allowed || !this.audioIssue;
     }
 
     stopAudio() {
@@ -621,19 +644,21 @@
         node.stop();
       }
       this.tuyaAudio.textContent = "Try Tuya audio";
+      this.updateAudioButtons();
     }
 
-    async tryAudio() {
+    async tryAudio(direct = false) {
       if (this.alternate) {
         this.stopAudio();
         this.sound(true);
         return;
       }
-      if (!this.isConnected || document.hidden || !this.route?.allowed) return;
+      if (!this.isConnected || document.hidden || !this.route?.allowed || (direct && !this.hasDirect)) return;
       this.prepareOutput();
       const ctx = this.outputContext;
       if (!ctx) return this.audioMessage("Audio playback unavailable on this device.");
-      const alt = this.alternate = { nodes:new Set(), errors:[], next:0 };
+      const alt = this.alternate = { direct, nodes:new Set(), errors:[], next:0 };
+      this.updateAudioButtons();
       const active = () => this.alternate === alt && this.isConnected && !document.hidden;
       const label = text => {
         this.incomingAudio.hidden = false;
@@ -642,17 +667,18 @@
       const finish = text => {
         if (!active()) return;
         this.stopAudio();
-        this.sound(true);
+        this.sound(!direct);
         label(text);
-        this.tuyaAudio.hidden = false;
+        this.audioIssue = true;
+        this.updateAudioButtons();
       };
       const watchdog = ms => {
         clearTimeout(alt.timer);
         alt.timer = setTimeout(() => finish("Tuya audio timed out."), ms);
       };
       this.tuyaAudio.textContent = "Stop Tuya audio";
-      label("Checking Tuya audio…");
-      watchdog(25000);
+      label(direct ? "Connecting directly to the doorbell…" : "Checking Tuya audio…");
+      watchdog(direct ? 37000 : 25000);
       try {
         await ctx.resume();
         if (!active()) return;
@@ -663,12 +689,29 @@
         const unsubscribe = await current().connection.subscribeMessage(data => {
           if (!active()) return;
           const source = data.source?.toUpperCase();
+          if (direct && !data.pcm && data.state !== "ended") {
+            const failed = data.state === "failed";
+            const step = ({
+              setup:"Loading the native reader",
+              config:"Checking the linked camera",
+              decoder:"Starting the audio decoder",
+              session:"Connecting to the camera",
+              preview:"Starting the native preview",
+              waiting:failed ? "Camera connected but sent no audio packets" : "Camera connected · Waiting for audio",
+              packets:"Camera sent packets without usable audio",
+              decode:"Decoding the camera audio",
+              audio:"Camera audio stopped"
+            })[data.stage];
+            if (failed) return finish("Direct audio ended · " + (step || "Connection unavailable"));
+            label("Direct audio · " + (step || "Connecting…"));
+            return;
+          }
           if (data.state === "ended") return finish("Tuya audio ended.");
           if (data.state === "failed") return finish(alt.errors.join(" · ") || "Tuya audio unavailable.");
           if (!data.pcm) {
             if (data.state !== "connecting") alt.errors.push(source + (data.state === "no_audio" ? " no audio" : " unavailable"));
             label([...alt.errors, ...(data.state === "connecting" ? ["Trying " + source + "…"] : [])].join(" · "));
-            watchdog(25000);
+            watchdog(direct ? 37000 : 25000);
             return;
           }
           if (ctx.state !== "running") return finish("Audio interrupted. Tap Try Tuya audio again.");
@@ -683,7 +726,7 @@
             peak = Math.max(peak, Math.abs(samples[i]));
           }
           if (peak > .002) alt.soundAt = Date.now();
-          label("Tuya " + source + (Date.now() - alt.soundAt < 3000 ? " · Receiving sound" : " · No sound detected"));
+          label((direct ? "Direct audio" : "Tuya " + source) + (Date.now() - alt.soundAt < 3000 ? " · Receiving sound" : " · No sound detected"));
           if (alt.next > ctx.currentTime + 0.8) return;
           const node = ctx.createBufferSource();
           node.buffer = buffer;
@@ -693,7 +736,7 @@
           alt.next = Math.max(alt.next, ctx.currentTime + 0.12);
           node.start(alt.next);
           alt.next += buffer.duration;
-        }, {type:"tuya_intercom/listen", camera:this.camera}, {resubscribe:false});
+        }, {type:"tuya_intercom/listen", camera:this.camera, ...(direct ? {direct:true} : {})}, {resubscribe:false});
         if (!active()) await unsubscribe();
         else alt.unsubscribe = unsubscribe;
       } catch (error) {
@@ -751,7 +794,7 @@
       target.muted = muted || !!this.alternate;
       const media = target.videoElement || target;
       media.muted = target.muted;
-      this.listenLabel.textContent = muted ? "Listen" : "Mute";
+      this.listenLabel.textContent = muted ? "Listen" : "Mute sound";
       this.listen.setAttribute("aria-pressed", String(!muted));
       this.packets = this.energy = 0;
       this.lastPacket = this.lastSound = Date.now();
@@ -779,7 +822,7 @@
 
     async checkTalk() {
       const session = this.call;
-      if (!session?.live || session.checking) return;
+      if (!session?.live || session.checking || session.paused) return;
       if (session.track?.muted) {
         this.note.textContent = "Microphone interrupted · Check the phone’s audio input";
         return;
@@ -788,7 +831,7 @@
       session.checking = true;
       try {
         const stats = await session.peer.getStats();
-        if (session !== this.call || session.signal.aborted) return;
+        if (session !== this.call || session.signal.aborted || session.paused) return;
         let packets = 0, measured = false, energy = 0;
         stats.forEach(stat => {
           if ((stat.kind || stat.mediaType) !== "audio") return;
@@ -840,7 +883,7 @@
             let peak = 0;
             for (const sample of samples) peak = Math.max(peak, Math.abs(sample - 128));
             level = Math.max(level * .68, Math.min(1, peak / 48));
-            this.meter.hidden = false;
+            this.meter.hidden = !!session.paused;
             this.meter.style.setProperty("--level", String(Math.max(.12, level)));
           }
           session.frame = requestAnimationFrame(draw);
@@ -849,10 +892,14 @@
       } catch { /* Browsers without analyser support still show the active mic. */ }
     }
     controls() {
+      this.updateAudioButtons();
+      this.pauseMic.hidden = !this.call?.live || !this.call.track || !!this.call.native;
+      this.pauseMic.textContent = this.call?.paused ? "Resume mic" : "Mute mic";
+      this.pauseMic.setAttribute("aria-pressed",String(!!this.call?.paused));
       this.updateStatus();
       const active = !!this.call;
-      this.talk.dataset.mic = this.call?.live ? "on" : active ? "pending" : "off";
-      this.talk.setAttribute("aria-pressed", String(!!this.call?.live));
+      this.talk.dataset.mic = this.call?.paused ? "paused" : this.call?.live ? "on" : active ? "pending" : "off";
+      this.talk.setAttribute("aria-pressed", String(!!this.call?.live && !this.call.paused));
       this.talkLabel.textContent = this.call?.live ? "Stop talking" : active ? "Cancel" : "Talk";
       this.talk.disabled = false;
       if (active) return;
@@ -895,8 +942,24 @@
     async start() {
       if (this.talk.disabled || document.hidden || !this.isConnected || this.call) return;
       broadcast?.abort();
-      if (this.muted && !this.explicitMute && !this.listen.disabled) this.sound(false);
+      if (!this.explicitMute) {
+        // The preview may have no audio. The new Talk peer negotiates its own
+        // receiver. Unlock playback on the user's gesture, before awaiting HA.
+        this.prepareOutput();
+        this.muted = false;
+        if (!this.listen.disabled) this.sound(false);
+      }
       const session = this.call = new AbortController();
+      try {
+        const audio = navigator.audioSession;
+        if (audio && audio.type !== "play-and-record") {
+          const previous = audio.type;
+          audio.type = "play-and-record";
+          session.signal.addEventListener("abort", () => {
+            try { if (audio.type === "play-and-record") audio.type = previous; } catch {}
+          }, {once:true});
+        }
+      } catch { /* Other browsers select the audio session automatically. */ }
       session.ring = this.ringReport?.ring;
       session.native = this.nativeTalk;
       session.owner = current()?.connection;
@@ -960,6 +1023,7 @@
           this.listen.disabled = !stream.getAudioTracks().length;
           this.playback = "Live · WebRTC";
           this.view.append(this.remote);
+          this.outputContext?.resume().catch(() => {});
           this.useAudio(peer, stream);
           this.micOn(track);
         }, fail, true);
@@ -1067,7 +1131,7 @@
     active.open(camera, listen);
   }
 
-  function announce(camera, sensor, testSlot = null, ring) {
+  function announce(camera, sensor, testSlot = null, ring, remaining = 30) {
     if (!current()?.states?.[camera] || !camera.startsWith("camera.")) return;
     const report = testSlot ? null : {time:new Date().toLocaleTimeString(), result:"Incoming call", ring};
     for (const card of cards) if (card.camera === camera) card.clearBridge();
@@ -1115,7 +1179,7 @@
     shadow.querySelector("small").textContent = (current().states[camera].attributes.friendly_name || camera) + " · Tap to view and listen";
     shadow.querySelector(".answer").onclick = () => openInline(camera, slot, true, report);
     shadow.querySelector(".dismiss").onclick = () => clearCall(camera, "Dismissed");
-    const timer = setTimeout(() => clearCall(camera, "Missed call"), 30000);
+    const timer = setTimeout(() => clearCall(camera, "Missed call"), remaining * 1000);
     pending.set(camera, {slot,banner,timer,report,sensor});
     slot.append(banner);
     slot.refresh?.();
@@ -1413,6 +1477,15 @@
               </section>
             </section>
           </details>
+          <details id="phoneAlerts" hidden>
+            <summary><ha-icon icon="mdi:cellphone-message"></ha-icon>Phone alerts<span id="phoneState"></span></summary>
+            <section>
+              <p>Send a Home Assistant notification on a ring. Tap it to open this dashboard. Talk requests that HA clear its alert. Tuya Smart alerts stay separate.</p>
+              <label class="row">Companion app<select id="phoneTarget"></select></label>
+              <button id="phoneSave">Save phone alerts</button>
+              <p id="phoneInfo" role="status"></p>
+            </section>
+          </details>
           <details id="signals" hidden>
             <summary><ha-icon icon="mdi:phone-check-outline"></ha-icon>Call diagnostics<span id="signalStatus"></span></summary>
             <section>
@@ -1466,6 +1539,12 @@
         catch { el("videoInfo").textContent = "Could not delete clip."; }
       };
       el("test").onclick = () => announce(this.camera, null, el("inline"));
+      el("phoneSave").onclick = () => {
+        const target = el("phoneTarget").value;
+        if (target && !confirm("Send doorbell alerts to " + target.slice(11) +
+            "? The phone can show a ring on its lock screen. No images or audio are included.")) return;
+        this.fetch("phone",{target,path:target ? location.pathname : ""});
+      };
       el("watchHA").onclick = () => this.fetch("call_check",{enabled:!this.data?.call_check?.active});
       el("watchApp").onclick = () => this.fetch("call_check",{enabled:true,native:true});
       el("checkPickup").onclick = () => this.fetch("check_pickup");
@@ -1981,8 +2060,8 @@
       const el = this.$;
       if (action !== "status") {
         this.pendingAction = action;
-          if (["check_pickup","call_status","arm_pickup"].includes(action))
-            el("pickupStatus").textContent = "Checking…";
+        if (["check_pickup","call_status","arm_pickup"].includes(action))
+          el("pickupStatus").textContent = "Checking…";
         if (action === "test_voice") {
           el("voiceTest").disabled = true;
           el("answerInfo").textContent = "Sending voice test…";
@@ -1994,6 +2073,29 @@
         const data = await command(this.camera, action, fields);
         if (this.version !== version || !this.isConnected) return;
         this.data = data;
+        const incoming = data.incoming;
+        if (incoming?.ring && incoming.remaining > 0 && incoming.remaining <= 30 &&
+            !document.hidden && current()?.states?.[incoming.sensor] &&
+            lastRings.get(this.camera)?.ring !== incoming.ring && !pending.has(this.camera) &&
+            active?.camera !== this.camera)
+          announce(this.camera,incoming.sensor,null,incoming.ring,incoming.remaining);
+        const phone = data.admin && data.phone;
+        el("phoneAlerts").hidden = !phone;
+        const selector = el("phoneTarget");
+        const optionsKey = JSON.stringify([phone?.choices,phone?.target]);
+        if (selector.dataset.key !== optionsKey || action === "phone") {
+          selector.dataset.key = optionsKey;
+          selector.replaceChildren(new Option("Off",""));
+          if (phone) {
+            for (const target of phone.choices) selector.add(new Option(target.slice(11).replaceAll("_"," "),target));
+            if (phone.target && !phone.choices.includes(phone.target))
+              selector.add(new Option("Unavailable phone",phone.target));
+            selector.value = phone.target;
+          }
+        }
+        el("phoneState").textContent = phone?.target ? "On" : "Off";
+        el("phoneInfo").textContent = phone ? phone.status + (phone.path ? " · " + phone.path :
+          phone.choices.length ? "" : " · No Companion app registered") : "";
         const check = data.admin && data.call_check;
         el("signals").hidden = !check;
         const feedback = data.admin && data.sd_linked && data.feedback;
@@ -2120,6 +2222,8 @@
         } else if (action === "test_voice") {
           if (this.data) this.answering(this.data);
           el("answerError").textContent = "Voice test failed. Check the local pipeline, speaker volume and go2rtc playback.";
+        } else if (action === "phone") {
+          el("phoneInfo").textContent = "Could not save. Check dashboard path and phone registration.";
         } else if (["check_pickup","call_status","arm_pickup"].includes(action)) {
           el("pickupStatus").textContent = "Check camera control permission and try again.";
         } else if (action === "call_check") {

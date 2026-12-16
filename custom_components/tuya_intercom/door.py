@@ -19,6 +19,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.storage import Store
 
+from . import direct_audio
 from .answer import Attendant
 from .audio_model import SOUNDS
 from .call_check import CallCheck
@@ -26,6 +27,7 @@ from .const import CONF_SOURCE, DOMAIN
 from .feedback import Feedback
 from .incoming import relay
 from .monitor import Sentinel
+from .phone import PhoneAlerts
 from .popup import PICKUP, bridge_server, discover, linked_device_id, paired_camera
 from .recordings import Recordings, inventory
 from .sd_access import failure_code
@@ -62,6 +64,10 @@ def gallery_store(hass, entry):
     return Store(hass, 1, f"{DOMAIN}.gallery.{entry.entry_id}", private=True)
 
 
+def phone_store(hass, entry):
+    return Store(hass, 1, f"{DOMAIN}.phone.{entry.entry_id}", private=True)
+
+
 class Door:
     def __init__(self, hass, entry):
         self.hass, self.entry = hass, entry
@@ -76,6 +82,7 @@ class Door:
         self.next_capture = 0
         self.capture_task = None
         self.audio_task = None
+        self.direct_audio = False
         self.next_audio = 0
         self.listener = None
         self.device_id = None
@@ -86,6 +93,7 @@ class Door:
         self.latest_ring = None
         self.call_check = CallCheck(self)
         self.feedback = Feedback(self)
+        self.phone = PhoneAlerts(hass, phone_store(hass, entry))
         self.cast_owner = None
         self.cast_until = 0
         self.lock = asyncio.Lock()
@@ -99,6 +107,7 @@ class Door:
     def new_ring(self, sensor, source, camera, ring):
         self.latest_ring = (sensor, source, camera, ring, monotonic() + 60)
         self.feedback.ring(ring)
+        self.phone.ring(ring)
         self.call_check.note("HA ring")
 
     def pickup(self, owner, ring):
@@ -119,6 +128,7 @@ class Door:
             return False
         self.latest_ring = None
         self.call_check.note("HA Talk microphone on")
+        self.phone.picked_up(token)
         async_dispatcher_send(self.hass, PICKUP, sensor, source, camera, token, True)
         return True
 
@@ -153,6 +163,7 @@ class Door:
             inventory, self.video.root
         )
         await self.attendant.setup()
+        await self.phone.setup()
         stored = await self.gallery.async_load() or {}
         self.saved = stored.get("images", [])[:20]
         self.capture = stored.get("capture") is True
@@ -165,6 +176,7 @@ class Door:
 
     async def close(self, event=None):
         self.feedback.reset()
+        await self.phone.close()
         await self.call_check.stop()
         await self.video.close()
         if self.audio_task:
@@ -235,6 +247,20 @@ class Door:
 
     def summary(self, user):
         device = self.resolve()
+        incoming = None
+        if self.latest_ring:
+            sensor, source, camera_id, token, expires = self.latest_ring
+            remaining = expires - 30 - monotonic()
+            if (
+                remaining > 0
+                and camera_id == self.camera
+                and source == self.source
+                and all(
+                    user.permissions.check_entity(item, POLICY_READ)
+                    for item in (sensor, source, camera_id)
+                )
+            ):
+                incoming = {"sensor": sensor, "ring": token, "remaining": remaining}
         monitor = self.sentinel
         speaker = self.speaker
         player = speaker.entity_id if speaker else None
@@ -257,6 +283,8 @@ class Door:
             "sd_linked": bool(self.entry.data.get("sd")),
             "call_check": self.call_check.summary() if user.is_admin else None,
             "feedback": self.feedback.summary() if user.is_admin else None,
+            "phone": self.phone.summary() if user.is_admin else None,
+            "incoming": incoming,
             "recording": self.video.status if user.is_admin else "",
             "controls": controls,
             "writable": [
@@ -284,7 +312,9 @@ class Door:
 
 
 @callback
-@websocket_api.websocket_command({"type": "tuya_intercom/listen", "camera": str})
+@websocket_api.websocket_command(
+    {"type": "tuya_intercom/listen", "camera": str, vol.Optional("direct"): bool}
+)
 def listen(hass, connection, msg):
     """One explicit audio test per door. Check the link and both read grants throughout."""
     entity = msg["camera"]
@@ -297,10 +327,13 @@ def listen(hass, connection, msg):
         connection.send_error(key, "unavailable", "Linked camera unavailable")
         return
     check = connection.user.permissions.check_entity
+    direct = msg.get("direct", False)
+    data = door.video.sd_cache or door.entry.data.get("sd")
 
     def permitted():
         return (
-            check(entity, POLICY_READ)
+            (not direct or (connection.user.is_admin and bool(data)))
+            and check(entity, POLICY_READ)
             and check(source, POLICY_READ)
             and check(entity, POLICY_CONTROL)
         )
@@ -311,6 +344,13 @@ def listen(hass, connection, msg):
     entry = er.async_get(hass).async_get(source)
     tuya = hass.config_entries.async_get_entry(entry.config_entry_id)
     manager = tuya.runtime_data.manager
+    if direct and (
+        device_id not in data.get("device_local_keys", {})
+        or door.video.sd_pending
+        or (door.call_check.native and door.call_check.running)
+    ):
+        connection.send_error(key, "busy", "Direct audio unavailable")
+        return
     if (
         door.audio_task and not door.audio_task.done()
     ) or monotonic() < door.next_audio:
@@ -337,24 +377,37 @@ def listen(hass, connection, msg):
     async def run():
         try:
             async with asyncio.timeout(120):
-                await relay(hass, manager, device_id, allowed, send)
+                if direct:
+                    await direct_audio.relay(hass, data, device_id, allowed, send)
+                else:
+                    await relay(hass, manager, device_id, allowed, send)
         except TimeoutError:
             if allowed():
                 send({"state": "ended"})
         finally:
             if door.audio_task is asyncio.current_task():
                 door.audio_task = None
+                door.direct_audio = False
 
     door.next_audio = monotonic() + 8
     connection.send_result(key)
 
     # Install the subscription first, including on HA versions that start tasks eagerly.
     def cancel():
-        task.cancel()
+        if not task.done() and not task.cancelling():
+            task.cancel()
 
     connection.subscriptions[key] = cancel
+    door.direct_audio = direct
     task = hass.async_create_background_task(run(), "Tuya Intercom incoming audio")
     door.audio_task = task
+
+    def finished(completed):
+        if door.audio_task is completed:
+            door.audio_task = None
+            door.direct_audio = False
+
+    task.add_done_callback(finished)
 
 
 @websocket_api.websocket_command(
@@ -373,6 +426,7 @@ def listen(hass, connection, msg):
                 "pickup",
                 "call_check",
                 "check_pickup",
+                "phone",
                 "arm_pickup",
                 "call_status",
                 "end",
@@ -394,6 +448,8 @@ def listen(hass, connection, msg):
         ),
         vol.Optional("enabled"): bool,
         vol.Optional("native"): bool,
+        vol.Optional("target"): vol.All(str, vol.Length(max=200)),
+        vol.Optional("path"): vol.All(str, vol.Length(max=180)),
         vol.Optional("ring"): vol.All(str, vol.Length(min=24, max=24)),
         vol.Optional("timestamp"): int,
         vol.Optional("clip"): vol.All(str, vol.Length(max=40)),
@@ -487,6 +543,19 @@ async def door_command(hass, connection, msg):
     if action != "status" and not user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator required")
         return
+    if action == "phone":
+        if not check(entity, POLICY_CONTROL) or "target" not in msg:
+            connection.send_error(msg["id"], "unauthorized", "Camera control required")
+            return
+        try:
+            await door.phone.configure(msg["target"], msg.get("path", ""))
+        except ValueError:
+            connection.send_error(
+                msg["id"], "unavailable", "Phone or dashboard unavailable"
+            )
+            return
+        connection.send_result(msg["id"], door.summary(user))
+        return
     if action in ("check_pickup", "arm_pickup", "call_status"):
         try:
             if not door.resolve() or not can_test():
@@ -536,6 +605,7 @@ async def door_command(hass, connection, msg):
                             "device_local_keys", {}
                         )
                         or door.video.sd_pending
+                        or door.direct_audio
                     )
                 ):
                     raise ValueError
@@ -585,6 +655,7 @@ async def door_command(hass, connection, msg):
                 raise ValueError
             if action == "sd" and (
                 (door.call_check.running and door.call_check.native)
+                or door.direct_audio
                 or door.video.task
                 or door.video.sd_pending
             ):

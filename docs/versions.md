@@ -72,6 +72,10 @@ A linked camera missing its messaging version gets a device detail lookup when a
 
 Check for Tuya answer feedback and read the reported call state through an existing QR link. A one-ring test is available for verified writable products. Nested call events are recognized by the read-only watcher. Talk requests browser echo cancellation and noise suppression. Native pickup and physical release require device verification.
 
+## 0.5.5
+
+Talk can receive audio even when the previous preview lacked a track. Test a native incoming stream on demand, mute only the microphone, and optionally send tagged notifications to one Companion phone. The native pickup check now consults versioned product details when necessary.
+
 ### Test coverage
 
 | Check | Evidence |
@@ -81,7 +85,7 @@ Check for Tuya answer feedback and read the reported call state through an exist
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
 | Dashboard and permissions | Automated tests use simulated cameras and users. |
-| Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks for a generated 440 Hz tone in received PCMU audio frames, then checks microphone and connection release. It uses no physical doorbell. |
+| Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks simultaneous 440 Hz outgoing PCMU and 880 Hz incoming audio, mic mute, resume and connection release. It uses no physical doorbell. |
 | Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. Incoming audio and automated announcements still need physical verification. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

@@ -18,7 +18,7 @@ An unopened alert expires after 30 seconds. The five-second Ring sensor works in
 
 After **End call**, an administrator with a matched go2rtc stream can see whether the bridge still has active clients. The dashboard checks existing stream metadata for about 30 seconds without starting a stream. A closed stream does not prove the physical bell can ring again. If the light stays red or another press is ignored, check Tuya Smart for an active call. Use Tuya Smart for calls until you have verified repeat ringing.
 
-[Tuya's doorbell calls guide](https://developer.tuya.com/en/docs/app-development/android-doorbell?id=Kalemt2dq2tjw) describes device-specific answer and hang-up messages. This integration receives a picture event and has no verified Tuya call identifier. Its Talk and End call controls manage Home Assistant media and local pickup status only.
+[Tuya's doorbell calls guide](https://developer.tuya.com/en/docs/app-development/android-doorbell?id=Kalemt2dq2tjw) describes device-specific answer and hang-up messages. This integration receives a picture event and has no verified Tuya call identifier. See the [optional one-ring test](intercom-card.md#tuya-pickup) for devices that explicitly offer answer feedback. Home Assistant cannot dismiss another app’s notifications through Companion alerts.
 
 Switching tabs, hiding the app, leaving the dashboard or losing the HA connection closes the player. Returning to the tab does not reopen the camera. The player also closes after two minutes without interaction. During the final 15 seconds choose **Keep open** to extend it. Background sounds and speech cannot keep it open indefinitely.
 
@@ -58,6 +58,16 @@ Open **Live view → Listen**. After several seconds without incoming packets or
 The card tries HTTPS FLV, fresh RTSP and HTTPS HLS in order. HLS may lag several seconds. It supports unencrypted MPEG-TS segments on the playlist origin. **Unavailable** means Tuya did not provide a usable link. **No audio** means the stream failed to deliver enough decodable audio. **Receiving sound** means the dashboard measured a signal. Verify it by listening to a visitor.
 
 The test needs camera read and control access and read access to the paired event. One dashboard can run it at a time. **Mute**, **Stop Tuya audio** and **End call** release it, as does leaving the view. It expires after two minutes. The test does not change Sentinel, Jarvis or the saved go2rtc source.
+
+### Direct audio
+
+An administrator who linked the doorbell through the SD setup can choose **Direct audio** during Talk, listening or a missing-audio warning. This opens a second, experimental Tuya type 4 camera preview through the linked account for up to two minutes. It can use Tuya signaling or relay services and may compete with video on cameras that limit simultaneous sessions. Video from that extra connection is discarded. The existing HA video and microphone route remain in use. The test does not start recording. A manually running HA clip can include the received sound.
+
+1. Start **Live view**, tap **Listen** and then **Direct audio**. Wait for the status under the video. A successful SD read alone does not prove live audio support.
+2. With the phone away from the doorbell, ask someone outside to speak. Use headphones to reduce feedback. Tap **Talk** and verify both directions. **Mute mic** keeps the WebRTC connection open for listening while suppressing the microphone. **Resume mic** turns it back on. Use **Stop talking** to release the microphone completely.
+3. **Stop direct audio**, **Mute sound**, leaving the view or **End call** releases the extra session. SD browsing and the Tuya diagnostic feed share its connection and cannot run alongside it.
+
+If the status stops at camera connection, close other viewers and check that the SD account is still linked. A connected camera with no audio packets, packets that cannot be decoded and a quiet but working stream are separate outcomes. No audio returned by the FLV, RTSP and HLS test does not establish that the microphone is broken.
 
 ### Tuya Smart and go2rtc
 

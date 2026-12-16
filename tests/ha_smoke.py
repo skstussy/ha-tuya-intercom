@@ -16,6 +16,7 @@ from custom_components.tuya_intercom import (
     camera,
     config_flow,
     diagnostics,
+    direct_audio,
     door,
     incoming,
     media_player,
@@ -101,6 +102,17 @@ async def check_audio(hass):
 async def check_incoming(hass):
     """Exercise the alternate live decoders offline, with real encoded sine waves."""
     import numpy as np
+
+    def check_direct():
+        decoder = direct_audio.Decoder()
+        frame = SimpleNamespace(
+            codec_info=SimpleNamespace(codec=133, sample_rate=8000, channels=1),
+            payload=bytes([0x90, 0x10]) * 80,
+        )
+        pcm = b"".join(decoder.decode(frame))
+        assert len(pcm) > 300 and any(pcm)
+
+    await hass.async_add_executor_job(check_direct)
 
     for protocol, container in (("flv", "flv"), ("hls", "mpegts")):
         proc = await asyncio.create_subprocess_exec(
@@ -352,6 +364,16 @@ async def main():
                 async_on_unload=Mock(),
             )
             linked = door.Door(hass, entry)
+            linked.phone.store = AsyncMock()
+            linked.phone.store.async_load.return_value = None
+            assert linked.phone.summary()["status"] == "Off"
+
+            async def phone_alert(call):
+                pass
+
+            hass.services.async_register("notify", "mobile_app_demo", phone_alert)
+            assert "mobile_app_demo" in linked.phone.choices()
+            hass.services.async_remove("notify", "mobile_app_demo")
             hass.data[door.DOMAIN] = {entry.entry_id: linked}
             with patch.object(linked, "resolve") as resolve:
                 for denied in (viewers[1], viewers[3]):

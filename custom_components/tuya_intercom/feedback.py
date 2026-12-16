@@ -108,18 +108,29 @@ def inspect_device(data, device):
                     if len(matches) == 1 and (matches[0].get("schemaInfo") or {}).get(
                         "schema"
                     ):
-                        return answer_dp(json.loads(matches[0]["schemaInfo"]["schema"]))
+                        home_schema = json.loads(matches[0]["schemaInfo"]["schema"])
+                        if dp := answer_dp(home_schema):
+                            return dp
+                    else:
+                        home_schema = None
+                else:
+                    home_schema = None
                 query = {"pid": product}
                 if ver:
                     query["ver"] = ver
-                products = call(
-                    "thing.m.device.ref.info.list",
-                    "6.1",
-                    {
-                        "productIds": json.dumps([query], separators=(",", ":")),
-                        "zigbeeGroup": True,
-                    },
-                )
+                try:
+                    products = call(
+                        "thing.m.device.ref.info.list",
+                        "6.1",
+                        {
+                            "productIds": json.dumps([query], separators=(",", ":")),
+                            "zigbeeGroup": True,
+                        },
+                    )
+                except NativeGatewayError:
+                    if home_schema:
+                        return None
+                    raise
                 matches = [
                     p
                     for p in products
@@ -128,7 +139,14 @@ def inspect_device(data, device):
                 ]
                 if len(matches) != 1:
                     raise ValueError
-                return answer_dp(json.loads(matches[0]["schemaInfo"]["schema"]))
+                dp = answer_dp(json.loads(matches[0]["schemaInfo"]["schema"]))
+                if (
+                    dp
+                    and home_schema
+                    and any(str(row.get("id")) == dp for row in home_schema)
+                ):
+                    raise ValueError
+                return dp
         raise ValueError
 
     return invoke(data, check)
@@ -233,7 +251,7 @@ class Feedback:
             )
             if allowed():
                 self.status = {
-                    "ringing": "Tuya reports ringing.",
+                    "ringing": "Tuya reports ringing. This can outlast the outdoor tone.",
                     "answered": "Tuya reports answered.",
                     "other": "Tuya reports neither ringing nor answered.",
                 }[state]

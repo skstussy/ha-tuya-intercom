@@ -36,6 +36,11 @@ tone.frequency.value = 440;
 const audio = context.createMediaStreamDestination();
 tone.connect(audio);
 tone.start();
+const outside = context.createOscillator();
+outside.frequency.value = 880;
+const visitor = context.createMediaStreamDestination();
+outside.connect(visitor);
+outside.start();
 Object.defineProperty(navigator, "mediaDevices", {value: {
   async getUserMedia(){return audio.stream;}
 }});
@@ -81,9 +86,17 @@ window.WebSocket = class {
         if (t.receiver.track.kind === "video") {
           await t.sender.replaceTrack(cameraTrack);
           t.direction = "sendonly";
+          const {readable,writable} = t.sender.createEncodedStreams();
+          readable.pipeTo(writable).catch(e=>{if(this.readyState===1) failure=e;});
         } else if (sendVoice && i === 0) {
           t.direction = "recvonly";
           t.setCodecPreferences(RTCRtpReceiver.getCapabilities("audio").codecs.filter(c=>c.mimeType==="audio/PCMU"));
+        } else if (sendVoice) {
+          // The preview lacks audio. Only the new Talk connection has a return path.
+          await t.sender.replaceTrack(visitor.stream.getAudioTracks()[0]);
+          t.direction = "sendonly";
+          const {readable,writable} = t.sender.createEncodedStreams();
+          readable.pipeTo(writable).catch(e=>{if(this.readyState===1) failure=e;});
         } else t.direction = "inactive";
       }
       pc.onicecandidate = e=>{
@@ -121,6 +134,14 @@ async function waitFor(test, stage) {
   await waitFor(()=>view.preview?.peer?.connectionState === "connected","preview connection");
   view.talk.click();
   await waitFor(()=>view.call?.live, "Talk connection");
+  if(view.muted || view.remote.muted || view.listen.disabled) throw Error("muted return path");
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 4096;
+  analyser.maxDecibels = -1;
+  analyser.smoothingTimeConstant = 0;
+  context.createMediaStreamSource(view.remote.srcObject).connect(analyser);
+  const bins = new Uint8Array(analyser.frequencyBinCount);
+  let returnHz;
   let count;
   await waitFor(async()=>{
     const stats = await door.getStats();
@@ -128,18 +149,28 @@ async function waitFor(test, stage) {
     count = inbound?.packetsReceived;
     const sender = await view.call.peer.getStats();
     const out = [...sender.values()].find(s=>s.type==="outbound-rtp" && s.kind==="audio");
-    return count > 20 && audibleFrames > 15 && sender.get(out?.codecId)?.mimeType==="audio/PCMU";
-  }, "PCMU tone at receiver");
+    analyser.getByteFrequencyData(bins);
+    returnHz = Math.round(bins.indexOf(Math.max(...bins)) * context.sampleRate / analyser.fftSize);
+    return count > 20 && audibleFrames > 15 && sender.get(out?.codecId)?.mimeType==="audio/PCMU" &&
+      Math.abs(returnHz-880) < 30 && !view.remote.paused;
+  }, "simultaneous door and phone tones");
+  await view.checkAudio();
+  if(!view.incomingAudio.textContent.includes("Receiving")) throw Error("incoming audio status");
   await view.checkTalk();
   const label = view.note.textContent;
+  view.pauseMic.click();
+  if (view.call.track.enabled || view.remote.muted) throw Error("mic-only mute");
+  view.pauseMic.click();
+  if (!view.call.track.enabled || connections!==1) throw Error("resume mic");
   view.close.click();
   if (peak !== 1 || connections || !commands.includes("end") ||
       audio.stream.getAudioTracks()[0].readyState !== "ended") throw Error("release");
-  report.textContent = "PASS · PCMU · " + audibleFrames + " tone frames / " + count + " packets · " + label;
+  report.textContent = "PASS · PCMU 440 Hz · " + audibleFrames + " frames / " + count + " packets · return "+returnHz+" Hz · " + label;
 })().catch(e=>report.textContent="FAIL · "+e.message).finally(()=>{
   clearInterval(timer);
   cameraTrack.stop();
   tone.stop();
+  outside.stop();
   context.close();
   console.log("TALK_TEST",report.textContent);
 });

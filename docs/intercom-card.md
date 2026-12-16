@@ -9,13 +9,21 @@ entity: camera.front_door
 
 Tap **Incoming call** to open the video here with sound on. On-demand **Live view** starts muted. Tap **Listen** for incoming audio and **Talk** for a compatible speaker connection. The linked event and camera must belong to the same device. See [live view and two-way talk](live-view.md) for stream discovery.
 
+## Phone alerts
+
+This option starts off. On the dashboard you want the phone to open, an administrator with camera control can expand **Phone alerts**, select a registered Home Assistant Companion phone and save. Choose **Off** and save to stop future alerts. No changes are made to Tuya Smart, which can still ring independently.
+
+The linked ring event sends a standard [tagged Companion notification](https://companion.home-assistant.io/docs/notifications/notifications-basic/#clearing). It includes a relative link to this dashboard and generic ring text that can appear on the lock screen. It contains no camera image, audio or pickup token. Treat the event as a possible press if your model sends doorbell pictures for other reasons.
+
+Opening the dashboard during the first 30 seconds can restore the incoming banner. Tap it to see the visitor. **Talk** with a live microphone on a matching HA call within one minute requests removal of that notification. Companion delivery and clearing depend on the phone and its notification permissions. A local **Test call** sends nothing. Unanswered calls can leave a missed notification.
+
 ## Call diagnostics
 
 **Answered in HA** means a dashboard reported a live Talk microphone for that ring within one minute. This clears matching HA banners without closing other viewers. It cannot confirm that a visitor heard you or that Tuya Smart stopped ringing. **End call** releases the local viewer. If the doorbell stays red, use Tuya Smart to manage the physical call.
 
 ### Tuya pickup
 
-If you already linked the camera by QR for [SD access](#recordings), open **Call diagnostics → Check support** as an administrator with camera control. This reads the paired device and product details using the saved Tuya session. **Read call status** separately requests Tuya’s latest status for this doorbell. Some accounts or models may return no status or an outdated one. Neither check sends a command.
+If you already linked the camera by QR for [SD access](#recordings), open **Call diagnostics → Check support** as an administrator with camera control. This reads the paired device and product details using the saved Tuya session. If the home listing lacks the answer field, a version-specific product check looks for the same field and rejects conflicting device commands. **Read call status** separately requests Tuya’s latest status for this doorbell. Some accounts or models may return no status or an outdated one. Neither check sends a command.
 
 **Enable one pickup** appears only when the paired product offers a writable `ipc_doorbell_fb` enum with `answered`. The test expires five minutes after the support check or on reload. To use it, enable it before a new physical press. Open **Incoming call** and start **Talk** as an administrator within 30 seconds. The first matching HA pickup consumes the test. A camera viewer without administrator access can still use their existing Talk permissions, but cannot send a Tuya answer.
 

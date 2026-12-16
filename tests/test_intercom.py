@@ -83,11 +83,13 @@ with patch.dict(sys.modules, stub):
         config_flow,
         device_manager,
         diagnostics,
+        direct_audio,
         discovery,
         feedback,
         incoming,
         linked,
         monitor,
+        phone,
         recordings,
         replies,
         sd_access,
@@ -245,6 +247,130 @@ class CallCheckTests(unittest.IsolatedAsyncioTestCase):
         self.door.hass.async_add_executor_job.assert_not_awaited()
 
 
+class PhoneTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.notify = AsyncMock()
+        self.hass = SimpleNamespace(
+            services=SimpleNamespace(
+                async_services_for_domain=lambda name: {
+                    "mobile_app_iphone": {},
+                    "group": {},
+                    "telegram": {},
+                },
+                async_call=self.notify,
+            ),
+            async_create_background_task=lambda coro, name: asyncio.create_task(coro),
+        )
+        self.store = AsyncMock()
+        self.phone = phone.PhoneAlerts(self.hass, self.store)
+
+    async def test_alert_only_after_opt_in(self):
+        self.phone.ring("first")
+        self.assertFalse(self.phone.tasks)
+        self.assertEqual(self.phone.choices(), ["mobile_app_iphone"])
+        for target, path in (
+            ("group", "/dashboard-intercom"),
+            ("mobile_app_unknown", "/lovelace"),
+            ("mobile_app_iphone", "//evil.invalid"),
+            ("mobile_app_iphone", "/lovelace/../api"),
+            ("mobile_app_iphone", "/lovelace?a=1"),
+        ):
+            with self.assertRaises(ValueError):
+                await self.phone.configure(target, path)
+        self.store.async_save.assert_not_awaited()
+        await self.phone.configure("mobile_app_iphone", "/dashboard-intercom/0")
+        self.store.async_load.return_value = self.store.async_save.call_args.args[0]
+        self.phone = phone.PhoneAlerts(self.hass, self.store)
+        await self.phone.setup()
+        self.phone.ring("secret-ring")
+        await asyncio.gather(*self.phone.tasks)
+        domain, target, payload = self.notify.call_args.args
+        self.assertEqual((domain, target), ("notify", "mobile_app_iphone"))
+        self.assertEqual(payload["data"]["url"], "/dashboard-intercom/0")
+        self.assertNotIn("secret-ring", str(payload))
+        self.phone.picked_up("old")
+        self.notify.assert_awaited_once()
+        self.phone.picked_up("secret-ring")
+        await asyncio.gather(*self.phone.tasks)
+        self.assertEqual(
+            self.notify.call_args.args[2],
+            {"message": "clear_notification", "data": {"tag": payload["data"]["tag"]}},
+        )
+        await self.phone.configure("", "")
+        self.phone.ring("another")
+        self.assertFalse(self.phone.tasks)
+
+    async def test_stale_ring_does_not_clear_new_notification(self):
+        await self.phone.configure("mobile_app_iphone", "/lovelace")
+        self.phone.ring("r1")
+        self.phone.ring("r2")
+        await asyncio.gather(*self.phone.tasks)
+        self.phone.picked_up("r1")
+        self.notify.assert_awaited_once()
+        self.notify.side_effect = RuntimeError("secret")
+        self.phone.picked_up("r2")
+        await asyncio.gather(*self.phone.tasks)
+        self.assertNotIn("secret", str(self.phone.summary()))
+        await self.phone.close()
+
+
+class DirectTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_audio_requires_grant_and_cancels_worker(self):
+        stopped = asyncio.Event()
+
+        def submit(worker, data, device, queue, cancel, progress):
+            self.assertEqual(device, "front")
+            queue.append(b"test")
+
+            async def job():
+                while not cancel.is_set():
+                    await asyncio.sleep(0.002)
+                stopped.set()
+
+            return asyncio.create_task(job())
+
+        hass = SimpleNamespace(async_add_executor_job=Mock(side_effect=submit))
+        messages = []
+        await direct_audio.relay(hass, {}, "front", lambda: False, messages.append)
+        hass.async_add_executor_job.assert_not_called()
+        await asyncio.wait_for(
+            direct_audio.relay(
+                hass, {}, "front", lambda: len(messages) < 2, messages.append
+            ),
+            2,
+        )
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(
+            messages,
+            [
+                {"source": "direct", "state": "connecting"},
+                {"source": "direct", "pcm": "dGVzdA=="},
+            ],
+        )
+
+    async def test_capture_only_uses_preview_and_closes_on_failure(self):
+        fake = Mock()
+        fake.connect = AsyncMock()
+        fake.close = AsyncMock()
+        fake._require_connected.side_effect = ValueError
+        control = module(
+            "control",
+            authentication_sequence=lambda key: (b"auth",),
+            start_sequence=lambda key: (b"auth", b"live"),
+        )
+        with (
+            patch.dict(
+                sys.modules,
+                {**stub, "intercom.sd_native.vendor.tuya_ipc_p2p_sdk.control": control},
+            ),
+            patch.object(direct_audio, "Decoder"),
+            self.assertRaises(ValueError),
+        ):
+            await direct_audio.capture(fake, [], asyncio.Event())
+        fake._send_control.assert_called_once_with(b"live")
+        fake.close.assert_awaited_once()
+
+
 class FeedbackTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.row = {
@@ -354,6 +480,35 @@ class FeedbackTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(self.test.summary()["available"])
                 with self.assertRaises(ValueError):
                     self.test.arm(True)
+        self.assertEqual(self.writes(), [])
+
+    async def test_versioned_schema_when_home_list_lacks_feedback(self):
+        def lookup(call):
+            def read(name, version, body, params=None):
+                if name == "m.life.app.smart.local.device.list":
+                    return {
+                        "productList": [
+                            {
+                                **self.product,
+                                "schemaInfo": {
+                                    "schema": json.dumps(
+                                        [{"code": "other", "id": used}]
+                                    )
+                                },
+                            }
+                        ]
+                    }
+                return self.api(name, version, body, None, params)
+
+            return call(read)
+
+        with patch.object(feedback, "invoke", side_effect=lambda data, fn: lookup(fn)):
+            used = 17
+            await self.test.check(lambda: True)
+            self.assertTrue(self.test.summary()["available"])
+            used = 42
+            await self.test.check(lambda: True)
+            self.assertFalse(self.test.summary()["available"])
         self.assertEqual(self.writes(), [])
 
     async def test_suppress_stale_or_unowned_calls(self):
