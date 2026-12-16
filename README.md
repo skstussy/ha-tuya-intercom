@@ -8,7 +8,15 @@ Find out what your Tuya video doorbell sends when someone presses the button. Ke
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**Project status** · [0.1.0](docs/versions.md) is an experimental Tuya OpenAPI integration. The [0.2.0 preview](docs/versions.md#020-preview) adds a short Ring signal from an existing Tuya event. It has passed simulated tests and is awaiting a physical doorbell test. It is not included in 0.1.0.
+**[Tuya Intercom 0.2.0](docs/release.md)** adds a Ring binary sensor to Home Assistant using your existing Tuya **Doorbell picture** event. It requires no second login and makes no extra cloud requests in this mode. The signal is experimental. Verify which actions produce a picture on your device.
+
+## Connect your existing doorbell
+
+1. Keep **Tuya** and the original device. In **Settings → Marketplace → Add from link**, enter `skstussy/ha-tuya-intercom`. Install **Tuya Intercom** and restart Home Assistant.
+2. Open **Settings → Devices & services → Add integration → Tuya Intercom**. Select the doorbell picture event and accept the five-second pulse.
+3. Find **Tuya Intercom Ring** in Entities. A new picture should turn it on briefly. Open its history to check short pulses. The camera stays in Tuya.
+
+If you see a cloud credentials form instead, check whether the built-in picture event is enabled. [Installation and migration](docs/installation.md) · [Troubleshooting](docs/troubleshooting.md)
 
 ## Start with one press
 
@@ -24,8 +32,8 @@ You can run this check with Home Assistant’s [built-in Tuya integration](https
 | --- | --- |
 | Live video | Open the camera in Home Assistant and confirm it plays. The *Idle* state alone tells you little about playback. |
 | Doorbell activity | Check the **Doorbell picture** timestamp. Motion and message events can mean different things on different models. |
-| Ring sensor | The 0.1.0 sensor can mistake motion for a press. The planned 0.2.0 sensor follows fresh picture events for 1–60 seconds. |
-| Answer and hang up | The 83225EPC we inspected exposed neither command. Buttons in 0.1.0 can appear even when the hardware lacks support. |
+| Ring sensor | Choose a pulse of 1–60 seconds. A second picture restarts the timer. Generic motion events are ignored. |
+| Answer and hang up | Optional cloud mode shows buttons only for recognized Boolean commands. The 83225EPC we inspected exposed neither command. |
 | Two-way audio | Currently unsupported. |
 
 [See the 83225EPC findings](docs/devices.md) and learn how to report another model without sharing camera data.
@@ -43,7 +51,7 @@ entities:
   - event.front_door_doorbell_picture
 ```
 
-**Trying the custom integration?** Follow the [installation guide](docs/installation.md) for Marketplace, HACS or a private manual install. Version 0.1.0 requires a separate Tuya Developer Platform project. Back up your configuration before replacing an existing installation.
+**Optional OpenAPI mode** uses a separate [Tuya Developer Platform project](docs/configuration.md) for camera discovery, cloud status and compatible commands. Keep the linked event mode if you already have the camera and picture event in Home Assistant.
 
 ## Help and contributions
 

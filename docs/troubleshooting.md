@@ -12,13 +12,21 @@ Check the [folder layout](installation.md#private-or-manual-installation) and re
 
 Inspect the device’s events and disabled entities. Check the names in `status` and `status_range` in a local device diagnostic. If `doorbell_pic` is missing, try a physical press and check again. A camera alone does not establish event support.
 
+## The form asks for an Access ID
+
+Check that Tuya Intercom is at least 0.2.0 and Home Assistant has restarted after installation. If no enabled Tuya picture event is found, setup opens the cloud form. Cancel it, check the built-in Tuya integration, and try adding Tuya Intercom again. A linked entry needs no developer credentials.
+
+## The Ring sensor is off or unavailable
+
+Check the sensor’s `source_entity` attribute in **Developer tools → States**. The source must send a fresh timestamp with event type `triggered`. The sensor ignores direct transitions from unavailable and updates older than ten seconds. If the event updates but the sensor seems off, look in History for a short pulse. Reload the integration after renaming the source.
+
 ## The automation fires on motion or reconnect
 
 Check the event that changed in **Activity**, then inspect the automation trace. Confirm the selected entity is **Doorbell picture**. The 0.1.0 Ring sensor can trigger on motion. A picture can also be generated on reconnect by some devices. Repeat the [device test](devices.md) and disable the automation if it is unreliable.
 
 ## Cloud login works but there are no entities
 
-Check the project’s linked account and data center. The starter’s discovery endpoint and name filter can miss devices. If updates stop later, the starter does not renew expired tokens automatically. Reload the entry once and check for a redacted error code.
+Check the project’s linked account and data center. Try a specific Device ID if automatic discovery misses the device. Check project authorization and remaining API quota if updates stop. Reload the entry once and check for a redacted error code.
 
 ## The camera is idle or the call buttons do nothing
 

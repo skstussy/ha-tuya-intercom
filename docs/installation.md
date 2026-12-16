@@ -1,6 +1,8 @@
 # Install, update or roll back
 
-For a dashboard or picture notification, try the [built-in Tuya examples](examples.md) first. The custom integration currently on the main branch is the **0.1.0 experimental starter**. Read the [limitations](versions.md) before entering any developer credentials.
+If your built-in Tuya doorbell has a **Doorbell picture** event, use linked mode. Keep the original **Tuya** integration, device and camera installed. The separate **Tuya Intercom** integration creates the Ring binary sensor.
+
+If you used the retired repository, back up the old custom component and remove only its **Tuya Intercom** installation before installing from this link. Both repositories use the same integration folder. A cloud entry from 0.1.0 stays in cloud mode until you add a linked entry.
 
 ## Marketplace
 
@@ -9,7 +11,10 @@ Home Assistant 2026.11 and later includes [Marketplace](https://www.home-assista
 1. Back up Home Assistant. Sign in as an administrator and open **Settings → Marketplace**.
 2. Choose **Add from link**. Paste `https://github.com/skstussy/ha-tuya-intercom` and select **Add**. Choose **Integration** if asked.
 3. Open **Tuya Intercom**. Check which version or branch is offered, install it and follow the restart prompt.
-4. Go to **Settings → Devices & services → Add integration → Tuya Intercom** and follow [Cloud setup](configuration.md) for 0.1.0.
+4. Go to **Settings → Devices & services → Add integration → Tuya Intercom**. Choose the picture event matching your doorbell, for example `event.front_door_doorbell_picture`. Leave the duration at five seconds for the first test.
+5. Open **Settings → Devices & services → Entities** and search for **Tuya Intercom Ring**. Check its history after the [press and walk-by test](devices.md). Its attributes show the source and duration. Reload the entry if you rename its source.
+
+If the event list is missing, check that the built-in Tuya picture event exists and is enabled. [Cloud setup](configuration.md) is optional.
 
 Adding a link makes a repository available to your installation. It does not mean the project is listed in the default catalog.
 
