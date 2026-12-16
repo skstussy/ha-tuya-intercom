@@ -1,5 +1,6 @@
 """Set up Tuya Intercom from Home Assistant's UI."""
 
+from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
@@ -7,18 +8,27 @@ from homeassistant.exceptions import ConfigEntryError
 from .api import TuyaAPI, TuyaAPIError
 from .const import CONF_SOURCE, DOMAIN, PLATFORMS
 from .coordinator import TuyaCoordinator
+from .door import Door, door_command, gallery_store
+from .media_player import ClipView
 from .popup import async_setup_popup
+
+LINKED = ["binary_sensor", "media_player"]
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Install the dashboard module and subscription once per HA process."""
     await async_setup_popup(hass)
+    websocket_api.async_register_command(hass, door_command)
+    hass.http.register_view(ClipView)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if CONF_SOURCE in entry.data:
-        await hass.config_entries.async_forward_entry_setups(entry, ["binary_sensor"])
+        door = Door(hass, entry)
+        hass.data.setdefault(DOMAIN, {})[entry.entry_id] = door
+        await door.setup()
+        await hass.config_entries.async_forward_entry_setups(entry, LINKED)
         return True
     try:
         api = TuyaAPI(**entry.data)
@@ -38,10 +48,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if CONF_SOURCE in entry.data:
-        return await hass.config_entries.async_unload_platforms(
-            entry, ["binary_sensor"]
-        )
+        if await hass.config_entries.async_unload_platforms(entry, LINKED):
+            await hass.data[DOMAIN].pop(entry.entry_id).close()
+            return True
+        return False
     if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data[DOMAIN].pop(entry.entry_id, None)
         return True
     return False
+
+
+async def async_remove_entry(hass, entry):
+    if CONF_SOURCE in entry.data:
+        await gallery_store(hass, entry).async_remove()

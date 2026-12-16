@@ -5,6 +5,9 @@
   const root = () => document.querySelector("home-assistant");
   const current = () => root()?.hass;
   const routeFor = camera => current().callWS({ type: "tuya_intercom/talk_route", camera });
+  const command = (camera, action, fields = {}) => current().callWS({
+    type: "tuya_intercom/door", camera, action, ...fields
+  });
   const dashboard = hass => {
     const panel = hass.panels?.[hass.panelUrl || location.pathname.split("/")[1]];
     return panel?.component_name === "lovelace" || (!panel && !!window.loadCardHelpers);
@@ -207,11 +210,10 @@
           this.controls();
         });
         player.addEventListener("microphone-changed", e => {
-          if (!this.call?.native) return;
+          if (this.player !== player || !this.call?.native) return;
           const state = e.detail.state;
           if (state === "off" || state === "denied") {
-            this.call = null;
-            this.controls();
+            this.stop();
             if (state === "denied") this.note.textContent = "Microphone permission denied.";
           } else this.note.textContent = state === "on" ? "Microphone on" : "Connecting microphone…";
         });
@@ -291,6 +293,10 @@
           "Microphone permission denied." : "Talk connection failed. Check the doorbell audio stream.";
       };
       try {
+        await command(this.camera, "talk");
+        if (session.signal.aborted) return;
+        const renew = setInterval(() => command(this.camera, "talk").catch(fail), 5000);
+        session.signal.addEventListener("abort", () => clearInterval(renew), { once: true });
         if (session.native) {
           await this.player.toggleMicrophone();
           return;
@@ -322,9 +328,12 @@
       if (!call) return;
       this.call = null;
       call.abort();
+      if (current()?.connection === connection) command(this.camera, "end").catch(() => {});
       if (call.native) {
         this.player.microphoneTrack?.stop();
-        this.player.toggleMicrophone().catch(() => {});
+        // Removing the player cancels any pending browser permission request too.
+        this.player.remove();
+        if (this.isConnected) this.load();
       }
       if (this.remote) {
         this.remote.srcObject = null;
@@ -402,28 +411,231 @@
         devices.includes(entities[id]?.device_id));
       return { entity: cameras.length === 1 ? cameras[0] : "camera.front_door" };
     }
-    getCardSize() { return 1; }
+    getCardSize() { return 5; }
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this.$ = id => this.shadowRoot.getElementById(id);
+    }
     setConfig(config) {
       if (!config.entity?.startsWith("camera.")) throw Error("Choose a camera entity.");
       this.camera = config.entity;
-      this.innerHTML = `<ha-card><button style="display:flex;align-items:center;gap:14px;
-        background:transparent;border:0;border-radius:inherit;padding:18px;width:100%;
-        color:var(--primary-text-color);font:inherit;cursor:pointer;text-align:left">
-        <ha-icon icon="mdi:doorbell-video" style="color:var(--primary-color)"></ha-icon>
-        <strong style="flex:1"></strong><span>Live view</span>
-        <ha-icon icon="mdi:chevron-right"></ha-icon></button></ha-card>`;
-      this.querySelector("button").onclick = () => show(this.camera, false);
+      this.data = null;
+      this.version = 0;
+      this.shadowRoot.innerHTML = `
+        <style>
+          ha-card{display:block;overflow:hidden;color:var(--primary-text-color);font-size:14px}
+          .hero{display:flex;align-items:center;gap:14px;background:linear-gradient(125deg,#102637,#19546a);
+            color:white;padding:20px;flex-wrap:wrap}
+          .hero div{flex:1;min-width:105px} strong{font-size:19px;display:block;overflow-wrap:anywhere}
+          .hero small{color:#b8e5f5;display:block;margin-top:3px}
+          .hero ha-icon{--mdc-icon-size:30px}
+          #live{color:#072c3d;background:#a5e8ff}
+          summary,button,select{cursor:pointer}
+          button,select,input{font:inherit;border:0;background:var(--secondary-background-color,#eef2f6);
+            color:inherit;border-radius:18px;min-height:42px;padding:0 14px;max-width:100%;box-sizing:border-box}
+          select,input{border-radius:10px}
+          button{font-weight:600} button:disabled{cursor:default;opacity:.55}
+          details{border-bottom:1px solid var(--divider-color,#9993);padding:0 18px}
+          summary{min-height:54px;display:flex;align-items:center;gap:10px;font-weight:500}
+          summary::-webkit-details-marker{display:none}
+          summary::after{content:"›";font-size:20px} details[open] summary::after{transform:rotate(90deg)}
+          summary span{margin-left:auto;text-align:right;color:var(--secondary-text-color);font-size:13px}
+          summary ha-icon{color:var(--primary-color)}
+          section{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:4px 0 16px}
+          p,small{margin:0;font-size:13px;line-height:1.45}
+          p{width:100%;color:var(--secondary-text-color)}
+          #photo{width:100%;border-radius:12px}
+          #labels{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));max-height:172px;overflow:auto;width:100%}
+          label{display:flex;gap:6px;align-items:center}
+          #labels input{min-height:22px}
+          #announceText{flex:1;min-width:140px}
+          #error:not(:empty){display:block;padding:12px 18px;color:var(--error-color)}
+          [hidden]{display:none!important}
+        </style>
+        <ha-card>
+          <div class="hero">
+            <ha-icon icon="mdi:doorbell-video"></ha-icon>
+            <div><strong id="name"></strong><small id="storage">Checking storage…</small></div>
+            <button id="live">Live view</button>
+          </div>
+          <details id="photos">
+            <summary><ha-icon icon="mdi:image-multiple-outline"></ha-icon>Motion gallery<span id="count"></span></summary>
+            <section>
+              <p id="photosInfo"></p>
+              <img id="photo" alt="Doorbell snapshot" hidden>
+              <button id="older">Older</button><button id="newer">Newer</button><small id="taken"></small>
+              <button hidden id="capture"></button><button hidden id="clear">Clear gallery</button>
+              <p>Home Assistant keeps up to 20 snapshots. The doorbell’s SD archive is separate.</p>
+            </section>
+          </details>
+          <details>
+            <summary><ha-icon icon="mdi:bullhorn-outline"></ha-icon>Speaker<span id="speaker"></span></summary>
+            <section>
+              <p id="speakerInfo"></p>
+              <section id="player" hidden>
+                <button id="chime">Test chime</button><button id="halt">Stop</button>
+                <label>Volume<input id="level" type="range" min="0" max="100" value="40"></label>
+                <select id="voice" aria-label="Text to speech provider"></select>
+                <input id="announceText" maxlength="200" placeholder="Announcement" aria-label="Announcement">
+                <button id="announce">Announce</button>
+                <p>The selected speech provider processes this text.</p>
+              </section>
+            </section>
+          </details>
+          <details>
+            <summary><ha-icon icon="mdi:waveform"></ha-icon>Audio Sentinel<span id="sentinel"></span></summary>
+            <section>
+              <p id="detection"></p>
+              <section id="monitorSettings" hidden>
+                <p>Uses the doorbell microphone while dashboards are closed. Downloads the verified model on first start. Only monitor where permitted.</p>
+                <div id="labels"></div>
+                <label>Minimum score <input id="threshold" type="number" value="0.4" step="0.05" min="0.01" max="1"></label>
+                <button id="monitor"></button><button id="apply">Apply</button>
+              </section>
+            </section>
+          </details>
+          <small role="alert" id="error"></small>
+        </ha-card>`;
+      const el = this.$;
+      el("live").onclick = () => show(this.camera, false);
+      el("photos").ontoggle = () => this.photo();
+      el("older").onclick = () => this.photo(1);
+      el("newer").onclick = () => this.photo(-1);
+      el("capture").onclick = () => this.fetch("capture", { enabled: !this.data.saving });
+      el("clear").onclick = () => {
+        if (window.confirm("Delete all Home Assistant snapshots saved by this intercom?")) this.fetch("clear");
+      };
+      el("monitor").onclick = () => this.monitor(!this.data.monitoring);
+      el("apply").onclick = () => this.monitor(this.data.monitoring);
+      el("chime").onclick = () => this.service("media_player", "play_media", {
+        media_content_type: "music", media_content_id: "tuya-intercom://speaker-test"
+      });
+      el("level").onchange = e => this.service("media_player", "volume_set", { volume_level: +e.target.value / 100 });
+      el("halt").onclick = () => this.service("media_player", "media_stop");
+      el("announce").onclick = () => {
+        const message = el("announceText").value.trim();
+        if (message && el("voice").value)
+          this.service("tts", "speak", { entity_id: el("voice").value, message, media_player_entity_id: this.data.speaker });
+      };
       this.refresh();
+      if (this.isConnected) this.fetch();
     }
-    set hass(value) { this._hass = value; this.refresh(); }
+    connectedCallback() {
+      this.fetch();
+      this.timer = setInterval(() => { if (!document.hidden) this.fetch(); }, 8000);
+    }
+    disconnectedCallback() {
+      clearInterval(this.timer);
+      this.version++;
+      this.$("photo")?.removeAttribute("src");
+      this.stamp = undefined;
+    }
+    set hass(value) {
+      const initial = !this._hass;
+      this._hass = value;
+      this.refresh();
+      if (initial && this.isConnected) this.fetch();
+    }
     refresh() {
       if (!this.camera || !this._hass) return;
       const state = this._hass.states[this.camera];
-      const title = state?.attributes.friendly_name || this.camera;
-      const label = this.querySelector("strong");
-      if (label.textContent !== title) label.textContent = title;
-      this.querySelector("button").disabled = !state;
-      this.querySelector("span").textContent = state ? "Live view" : "Unavailable";
+      const name = state?.attributes.friendly_name || this.camera;
+      if (this.$("name").textContent !== name) this.$("name").textContent = name;
+      this.$("live").disabled = !state;
+    }
+    async service(domain, action, values = {}) {
+      try {
+        this.$("error").textContent = "";
+        await this._hass.callService(domain, action, { entity_id: this.data.speaker, ...values });
+        this.fetch();
+      } catch { this.$("error").textContent = "Speaker action failed. Check permissions and the go2rtc connection."; }
+    }
+    monitor(enabled) {
+      const sounds = [...this.$("labels").querySelectorAll("input:checked")].map(box => box.value);
+      const threshold = +this.$("threshold").value;
+      if (enabled && (!sounds.length || threshold < 0.01 || threshold > 1)) {
+        this.$("error").textContent = "Choose sounds and a score between 0.01 and 1.";
+        return;
+      }
+      this.fetch("monitor", enabled ? { enabled, sounds, threshold } : { enabled });
+    }
+    async fetch(action = "status", fields) {
+      if (!this._hass || !this.camera || !current()) return;
+      const version = ++this.version;
+      const el = this.$;
+      try {
+        const data = await command(this.camera, action, fields);
+        if (this.version !== version || !this.isConnected) return;
+        this.data = data;
+        if (action !== "status") el("error").textContent = "";
+        const { storage, images, last } = data;
+        el("storage").textContent = "SD · " + storage.state +
+          (storage.recording == null ? "" : storage.recording ? " · Recording enabled" : " · Recording off");
+        el("count").textContent = images.length + " saved";
+        el("photosInfo").textContent = data.motion ? data.photo_status : "Motion picture reports unavailable";
+        el("capture").hidden = !data.admin || (!data.motion && !data.saving);
+        el("capture").textContent = data.saving ? "Stop saving" : "Save motion snapshots";
+        el("clear").hidden = !data.admin || !images.length;
+        this.photo();
+        el("sentinel").textContent = data.sentinel;
+        el("detection").textContent = last ? last.sound.replaceAll("_", " ") + " · " +
+          Math.round(last.confidence*100) + "% · " + new Date(last.time*1000).toLocaleString() : "No detections this session";
+        el("monitorSettings").hidden = !data.admin;
+        el("monitor").textContent = data.monitoring ? "Stop monitoring" : "Start monitoring";
+        el("apply").hidden = !data.monitoring;
+        if (!el("labels").children.length) {
+          el("threshold").value = data.threshold;
+          for (const sound of data.sounds) {
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.value = sound;
+            box.checked = data.selected.includes(sound);
+            const label = document.createElement("label");
+            label.append(box, sound.replaceAll("_", " "));
+            el("labels").append(label);
+          }
+        }
+        const player = this._hass.states[data.speaker];
+        const ready = player && !["unknown", "unavailable"].includes(player.state);
+        el("speaker").textContent = ready ? player.state : "Unavailable";
+        el("speakerInfo").textContent = ready ? "Plays at the door. Test at low volume." :
+          "Needs a matched two-way Tuya stream in go2rtc.";
+        el("player").hidden = !ready;
+        if (ready) {
+          if (this.shadowRoot.activeElement !== el("level")) el("level").value = player.attributes.volume_level * 100;
+          const voices = Object.keys(this._hass.states).filter(id => id.startsWith("tts."));
+          if (el("voice").length !== voices.length) el("voice").replaceChildren(
+            ...voices.map(id => new Option(this._hass.states[id].attributes.friendly_name || id, id)));
+          for (const id of ["voice", "announceText", "announce"]) el(id).hidden = !voices.length;
+        }
+      } catch {
+        el("storage").textContent = "Linked doorbell unavailable";
+        el("photo").removeAttribute("src");
+        this.stamp = null;
+        if (action !== "status") el("error").textContent = "Action unavailable. Check doorbell access.";
+      }
+    }
+    async photo(step = 0) {
+      const el = this.$;
+      const images = this.data?.images || [];
+      const position = Math.max(0, images.indexOf(this.stamp)) + step;
+      el("older").disabled = position >= images.length - 1;
+      el("newer").disabled = position <= 0;
+      const timestamp = el("photos").open && images[position];
+      if (this.stamp === timestamp && timestamp) return;
+      this.stamp = timestamp;
+      el("photo").hidden = true;
+      el("photo").removeAttribute("src");
+      el("taken").textContent = "";
+      if (!timestamp) return;
+      try {
+        const item = await command(this.camera, "image", {timestamp});
+        if (this.stamp !== timestamp || !item || !this.isConnected) return;
+        el("photo").src = "data:image/jpeg;base64," + item.jpeg;
+        el("photo").hidden = false;
+        el("taken").textContent = new Date(timestamp*1000).toLocaleString();
+      } catch { this.stamp = null; }
     }
   }
   customElements.define(tag, IntercomCard);

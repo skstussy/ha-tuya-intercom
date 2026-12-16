@@ -13,11 +13,18 @@ const hass = root.hass = {
   states: { "camera.front": { attributes: { friendly_name: "<front>" }, state: "idle" },
     "binary_sensor.ring": { attributes: {} } },
   connection: { connected: true, async subscribeMessage(callback) { ring = callback; return async () => {}; } },
-  async callWS(msg) { return msg.type === "auth/sign_path" ? {path: msg.path} : route; },
+  async callWS(msg) {
+    if (msg.type === "tuya_intercom/door") return {
+      storage: { state: "No card detected", recording: false }, images: [], sounds: ["speech"],
+      selected: ["speech"], admin: true, motion: true, threshold: 0.4, sentinel: "Off"
+    };
+    return msg.type === "auth/sign_path" ? {path: msg.path} : route;
+  },
   hassUrl: path => "https://example.invalid" + path
 };
 let supported = true;
 class Player extends HTMLElement {
+  disconnectedCallback() { if (this.on) stops++; }
   connectedCallback() {
     this.emit("camera-capabilities-changed", { capabilities: { two_way_audio: supported } });
     this.emit("stream-type-changed", { type: "web_rtc" });
@@ -65,6 +72,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   v.listen.click();
   check(!v.player.muted && !starts, "listen without microphone");
   v.talk.click();
+  await settle();
   check(starts === 1, "explicit native talk");
   v.deadline = 1;
   v.tick();
@@ -74,7 +82,9 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   card.hass = hass;
   dom.append(card);
   supported = false;
-  card.querySelector("button").click();
+  await settle();
+  check(card.shadowRoot.getElementById("storage").textContent.includes("No card detected"), "storage report");
+  card.shadowRoot.getElementById("live").click();
   await settle();
   check(view().dialog.open && !view().deadline && view().talk.disabled, "manual view and no talk path");
   view().close.click();

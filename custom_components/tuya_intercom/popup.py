@@ -106,7 +106,10 @@ async def talk_route(hass, connection, msg):
 def linked_device_id(hass, camera):
     registry = er.async_get(hass)
     for entry in hass.config_entries.async_entries(DOMAIN):
-        if CONF_SOURCE not in entry.data or entry.state.value != "loaded":
+        if CONF_SOURCE not in entry.data or entry.state.value not in (
+            "loaded",
+            "setup_in_progress",
+        ):
             continue
         source = registry.async_get_entity_id("event", "tuya", entry.data[CONF_SOURCE])
         if source and paired_camera(registry, source) == camera:
@@ -120,15 +123,22 @@ def linked_device_id(hass, camera):
     return None
 
 
-async def discover(hass, device_id):
+def bridge_server(hass):
     """Use the same go2rtc endpoint as AlexxIT WebRTC Camera's signed proxy."""
     server = hass.data.get("webrtc")
     if not server:
-        return None, "no_bridge"
+        return None
     if not isinstance(server, str):
         if type(server).__name__ != "Server" or not getattr(server, "available", False):
-            return None, "offline"
+            return None
         server = "http://localhost:1984/"
+    return server
+
+
+async def discover(hass, device_id):
+    server = bridge_server(hass)
+    if not server:
+        return None, "no_bridge"
     try:
         async with asyncio.timeout(4):
             async with async_get_clientsession(hass).get(

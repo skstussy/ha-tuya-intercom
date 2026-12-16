@@ -54,7 +54,7 @@ stub = {
         "const", STATE_UNAVAILABLE="unavailable", STATE_UNKNOWN="unknown"
     ),
     "homeassistant.core": module("core", callback=lambda f: f),
-    "homeassistant.components": module("components"),
+    "homeassistant.components": module("components", camera=Mock()),
     "homeassistant.components.binary_sensor": module(
         "binary_sensor", BinarySensorEntity=FakeSensor
     ),
@@ -66,11 +66,15 @@ stub = {
 with patch.dict(sys.modules, stub):
     from intercom import (
         api,
+        audio_model,
+        clips,
         config_flow,
         device_manager,
         diagnostics,
         discovery,
         linked,
+        monitor,
+        storage,
         stream_manager,
     )
 
@@ -113,6 +117,59 @@ class DiscoveryTests(unittest.TestCase):
         ):
             streams = {"front": {"producers": [self.source, producer]}}
             self.assertIsNone(discovery.match_stream(streams, "unit123")[0])
+
+
+class DoorbellFeatureTests(unittest.TestCase):
+    def test_card_detection(self):
+        device = SimpleNamespace(
+            online=True, status={"sd_status": 5, "record_switch": False}
+        )
+        self.assertEqual(
+            storage.card_status(device),
+            {"state": "No card detected", "recording": False},
+        )
+        device.status = {"sd_status": "1"}
+        self.assertEqual(storage.card_status(device), {"state": "Ready"})
+        device.status = {}
+        self.assertEqual(storage.card_status(device), {"state": "Unknown"})
+        device.online = False
+        self.assertEqual(storage.card_status(device), {"state": "Unavailable"})
+
+    def test_motion_only_and_no_old_images(self):
+        code = "movement_detect_pic"
+        now = 1700000000000
+        for keys in (None, [], ["doorbell_pic"], ["motion_switch"]):
+            self.assertIsNone(storage.motion_update(keys, None, now, 0))
+        self.assertEqual(
+            storage.motion_update([code], {code: now // 1000}, now, 0), now
+        )
+        self.assertIsNone(storage.motion_update([code], {code: now - 30000}, now, 0))
+        self.assertIsNone(storage.motion_update([code], {code: now}, now, now))
+
+    def test_sound_events_and_feedback(self):
+        door = Mock(silence_until=float("inf"))
+        sentinel = monitor.Sentinel(door)
+        self.assertIsNone(sentinel.task)
+        sentinel.sounds = ["speech", "knock"]
+        scores = {"speech": 0.95, "knock": 0.55}
+        sentinel.detect("camera.front", scores)
+        sentinel.detect("camera.front", scores)
+        fire = door.hass.bus.async_fire
+        fire.assert_called_once()
+        self.assertEqual(fire.call_args.args[1]["sound"], "knock")
+        door.silence_until = 0
+        sentinel.detect("camera.front", scores)
+        self.assertEqual(fire.call_args.args[1]["sound"], "speech")
+        self.assertEqual(len(audio_model.SOUNDS), 60)
+
+    def test_bounded_audio(self):
+        self.assertEqual(len(clips.chime()), 8192)
+        with self.assertRaises(ValueError):
+            clips.decode("mp3", b"")
+        with self.assertRaises(ValueError):
+            clips.read_local(__file__, [])
+        with self.assertRaises(ValueError):
+            audio_model._check(b"untrusted")
 
 
 class CloudTests(unittest.TestCase):

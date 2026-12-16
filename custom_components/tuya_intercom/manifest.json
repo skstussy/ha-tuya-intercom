@@ -1,14 +1,17 @@
 {
   "domain": "tuya_intercom",
   "name": "Tuya Intercom",
-  "after_dependencies": ["tuya"],
+  "after_dependencies": ["tuya", "tts", "webrtc"],
   "codeowners": [
     "@skstussy"
   ],
   "config_flow": true,
   "dependencies": [
+    "camera",
     "ffmpeg",
     "frontend",
+    "media_player",
+    "media_source",
     "stream",
     "websocket_api"
   ],
@@ -16,5 +19,6 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/skstussy/ha-tuya-intercom/issues",
+  "requirements": ["numpy>=1.26.0,<3"],
   "version": "0.3.0"
 }

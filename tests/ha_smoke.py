@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -15,6 +15,8 @@ from custom_components.tuya_intercom import (
     camera,
     config_flow,
     diagnostics,
+    door,
+    media_player,
     popup,
 )
 from custom_components.tuya_intercom.linked import LinkedRingSensor
@@ -59,6 +61,31 @@ async def main():
             entries.return_value = [front, front]
             assert popup.paired_camera(registry.return_value, source) is None
             entries.return_value = [front]
+            entry = SimpleNamespace(
+                data={"source": "tuya.testdoorbell_pic"}, entry_id="demo"
+            )
+            linked = door.Door(hass, entry)
+            linked.capture = True
+            linked.gallery = AsyncMock()
+            linked.saved = [{"time": i} for i in range(20)]
+            with patch.object(
+                door.camera,
+                "async_get_image",
+                return_value=SimpleNamespace(content=b"\xff\xd8test"),
+            ):
+                await linked.snapshot()
+            assert len(linked.saved) == 20 and "jpeg" in linked.saved[0]
+            linked.gallery.async_save.assert_awaited_once()
+            speaker = media_player.DoorSpeaker(linked)
+            speaker.hass = hass
+            data = await speaker.load(media_player.TEST_SOUND)
+            assert media_player.clip_wave(data, 0.5).startswith(b"RIFF")
+            try:
+                await speaker.load("https://example.invalid/clip.mp3")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Remote media accepted")
             with patch.object(popup.dr, "async_get") as devices:
                 test_hass = Mock()
                 test_hass.config_entries.async_entries.return_value = [
