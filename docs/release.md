@@ -1,13 +1,15 @@
-# Tuya Intercom 0.6.2
+# Tuya Intercom 0.6.3
 
-## Switch between Talk and Jarvis
+## Talk and automatic answering
 
-With Live view open on a compatible WebRTC connection, **Test voice at door** and **Speak via WebRTC** reuse the Talk channel. If Talk is active, confirming the prompt stops your microphone. Video and Listen stay on. Tap **Talk** to speak again or interrupt the announcement.
+Manual speaker tests, announcements and chimes are disabled while Live view is open on this dashboard. They can no longer stop your microphone. Close Live view to play a test. The voice volume stays at your saved level.
 
-Let **Finishing speaker playback** clear before ending a test. The sender allows four extra seconds for delayed playback. Reopening Live view or starting another test can take a few seconds while the previous connection closes.
+**Talk** takes the call. If the answering service is enabled and nobody picks up within 20 seconds, Home Assistant starts the voice assistant. Viewing or listening alone leaves the timer running.
 
-## Voice volume starts at 65%
+## If the outdoor speaker is silent
 
-After updating, restart Home Assistant Core once and refresh the dashboard. Under **Intercom controls → Answering service**, check **Voice volume** before using automatic replies. This new setting starts at 65% even on existing installations. Changes save automatically per doorbell. Talk and listening levels stay unchanged. Setting **Speaker → Chimes & media** to zero still mutes Jarvis.
+Speak for several seconds. Administrators can see whether the go2rtc audio packet counter is increasing when the stream exposes it. Packets alone cannot confirm that sound played outside.
 
-Use **Preview here** to check the voice privately. Outgoing packet counts cannot confirm what is audible at the door. [Voice test guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.6.2/docs/answering.md#test-from-indoors)
+On a compatible WebRTC preview, tap **Reconnect Talk** while speaking mode is active. This releases the old connection and briefly restarts video with the microphone attached from the start. Normal Talk still uses the existing video connection.
+
+Restart Home Assistant Core once after updating and refresh the dashboard on each device. [Live view guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.6.3/docs/live-view.md)

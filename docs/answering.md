@@ -20,17 +20,15 @@ The result shows the clip duration and peak level after applying **Voice volume*
 
 ### Optional outdoor check
 
-1. Use one dashboard. Close other camera views, including Tuya Smart. Select **Live view → Listen** and wait for **Receiving sound**. Leave **Talk** off.
-2. On the same screen, expand **Intercom controls → Answering service**. Check the selected voice, then choose **Test voice at door**. Confirm only when it is appropriate to play a short sentence **outside**. Wait for **Finishing speaker playback** to clear. The sender stays connected for four extra seconds to give the doorbell time to play the last words.
-3. Listen for the doorbell microphone to pick up the sentence. Echo cancellation can remove it, so a silent return is inconclusive. The card checks the outgoing audio when the clip ends. **Stop sending**, **Talk** or **End call** interrupts the test.
+1. Close Live view on all screens and close the camera in Tuya Smart. Wait for the previous connection to finish closing.
+2. In **Intercom controls → Answering service**, check the selected pipeline and voice volume. **Test voice at door** sends a fixed sample from Home Assistant. Confirm only when it is appropriate to play audio outside.
+3. Listen at the door, or use a different nearby microphone. Wait for the test to finish. The doorbell's own echo cancellation can suppress its speaker.
 
-**Browser** reports the change in audio packets sent over WebRTC. **go2rtc** reports the change on the matched Tuya audio sender when a single counter is available. A zero count warrants checking that stage. An unavailable count means the path could not be measured. The counts are sampled independently and can include silence or other audio on the same stream. They cannot confirm physical playback.
-
-The test always uses the fixed sentence. For a custom announcement use **Speak via WebRTC**. Both share the current WebRTC Talk sender when Live view is open on the same dashboard. If Talk is on, confirming the message stops your microphone, including a paused mic. Cancelling leaves Talk unchanged. Video and Listen stay on. Tap **Talk** to speak again or interrupt the message. Sending a message by itself never requests your microphone or claims a ring. A player without a usable sender asks you to wait or close Live view. A different phone or tab cannot share this connection.
+**Speak via WebRTC** sends an optional message from your dashboard. Leave the field blank for the short test. The browser and go2rtc packet counts measure transmission. Only a listener can confirm playback. Manual outdoor prompts are disabled while Live view is open on this dashboard.
 
 ## Automatic replies
 
-With Live view closed, **Test voice at door** checks Home Assistant’s own WebRTC sender. It sends a fixed sample without starting speech recognition. This is a separate check from the indoor test.
+To test automatic answering, leave camera views closed and press the physical bell once. Leave the call unanswered for 20 seconds plus connection time. **Test call** only tests the dashboard alert. **Talk** takes over from the service. Opening the video or using **Listen** alone leaves the timer running.
 
 For unanswered rings Home Assistant connects to the matched go2rtc stream and keeps one WebRTC connection for all prompts. It waits for incoming audio before greeting. If WebRTC provides no audio frames within four seconds, it tries the linked camera's [Direct audio](live-view.md#direct-audio) connection when available. SD playback, another Direct audio session or a native diagnostic check can prevent this. The service releases its connections on pickup, completion or failure. Keep the service off until you have verified both directions and the voice is audible at the door.
 

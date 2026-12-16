@@ -104,6 +104,10 @@ Preview the fixed voice sample on this device, check its peak level and see outg
 
 Switch between Talk and WebRTC announcements on the same video connection. Wait for the previous session to close on quick reconnects. Save a separate voice volume per doorbell, starting at 65%.
 
+## 0.6.3
+
+Keep manual speaker tests separate from Live view. Check go2rtc audio packets during Talk and allow a fresh microphone connection on demand. Automatic answering continues to run in Home Assistant after an unanswered ring.
+
 ### Test coverage
 
 | Check | Evidence |
@@ -113,7 +117,7 @@ Switch between Talk and WebRTC announcements on the same video connection. Wait 
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
 | Dashboard and permissions | Automated tests use simulated cameras and users. |
-| Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks simultaneous 440 Hz outgoing PCMU and 880 Hz incoming audio, mic mute, resume, two Talk sessions on one video connection and connection release. It also tests the volume slider, independent frequency bands and a simulated switch to 1250 Hz direct audio while speaking. It checks the switch from Talk to a voice prompt and back, delayed speaker release, and reopening Live view. It uses no physical doorbell. |
-| Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. A user confirmed outdoor sound through manual Direct audio on an 83225EPC. A user confirmed two-way audio without a video reset on 0.5.9. Both manual voice tests were audible with Live view closed on 0.6.1. Switching during Live view and automatic answering still need verification on a physical doorbell with 0.6.2. |
+| Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks simultaneous 440 Hz outgoing PCMU and 880 Hz incoming audio, mic mute, resume, two Talk sessions on one video connection and connection release. It also tests the volume slider, independent frequency bands and a simulated switch to 1250 Hz direct audio while speaking. It checks that announcements stay disabled during Talk, that Reconnect Talk replaces the old connection, and that voice tests work after closing Live view. It uses no physical doorbell. |
+| Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. A user confirmed outdoor sound through manual Direct audio on an 83225EPC. A user confirmed two-way audio without a video reset on 0.5.9. Both manual voice tests were audible with Live view closed on 0.6.1. Talk was intermittently inaudible on 0.6.2. Reconnect Talk and automatic answering need verification on a physical doorbell. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

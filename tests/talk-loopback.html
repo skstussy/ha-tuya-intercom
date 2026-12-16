@@ -195,19 +195,14 @@ async function waitFor(test, stage) {
   await waitFor(()=>!card.cast,"local preview finished");
   if (commands.includes("cast") || requests || preview.sender.track || audibleFrames ||
       !card.$("sampleState").textContent.includes("Peak")) throw Error("preview leaked to door");
-  card.$("voiceTest").click();
-  await waitFor(()=>audibleFrames > 10 && preview.sender.track,"voice test over existing Talk sender");
-  const testTrack = preview.sender.track;
-  await waitFor(()=>card.$("sampleState").textContent.includes("Finishing"),"speaker playback");
-  const beforeDrain = receivedFrames;
-  await waitFor(()=>!card.cast && !preview.sender.track,"voice test detached");
-  if (receivedFrames - beforeDrain < 120) throw Error("short speaker tail " + (receivedFrames-beforeDrain));
-  const result = card.$("sampleState").textContent;
-  if (!/Browser [1-9]\d* packets/.test(result) || !/go2rtc [1-9]\d* packets/.test(result))
-    throw Error("missing outgoing audio checks " + result);
-  if (requests || offers!==1 || testTrack.readyState!=="ended" || player.paused || player.muted ||
-      commands.includes("talk") || !commands.includes("end_cast")) throw Error("voice test hijacked Talk");
-  audibleFrames = 0;
+  const blocked = () => {
+    for (const id of ["voiceTest","cast","castChime","announce","chime"]) {
+      if (!card.$(id).disabled) throw Error("outdoor control enabled during Live view " + id);
+      card.$(id).click();
+    }
+    if (commands.includes("cast") || commands.includes("test_voice") || card.cast) throw Error("speaker conflict");
+  };
+  blocked();
   const beforeTalk = videoFrames();
   view.talk.click();
   await waitFor(()=>view.call?.live, "Talk connection");
@@ -285,31 +280,25 @@ async function waitFor(test, stage) {
     "direct PCM and ongoing Talk");
   if (subscribed!==1 || !player.muted || !mic.enabled || offers!==1 ||
       view.alternate.gain.gain.value.toFixed(2)!=="0.33") throw Error("automatic direct audio handoff");
-  const beforeVoice = audibleFrames;
-  const oldMic = mic;
-  window.confirm = () => false;
-  card.$("voiceTest").click();
-  if(!view.call?.live || !mic.enabled || card.cast) throw Error("cancel should keep mic on");
-  window.confirm = text => text.includes("65%") && text.includes("microphone will stop");
-  card.$("voiceTest").click();
-  await waitFor(()=>audibleFrames>beforeVoice+10 && preview.sender.track && !view.call, "Jarvis with Direct audio");
-  if(oldMic.readyState!=="ended" || holdingMic || !holdingVoice) throw Error("microphone leaked during Jarvis");
-  if (subscribed!==1 || released || offers!==1 || requests!==2 || !view.alternate?.direct) throw Error("voice interrupted Direct audio");
-  const lastTrack = preview.sender.track;
-  const wasSent = audibleFrames;
-  view.talk.click();
-  await waitFor(()=>view.call?.live && audibleFrames>wasSent+12,"Talk takes over from Jarvis");
-  if(card.cast || holdingVoice || !holdingMic || preview.sender.track!==mic || lastTrack.readyState!=="ended" ||
-     offers!==1 || requests!==3 || released || view.player!==player) throw Error("handoff lost video or held the speaker");
+  blocked();
+  if(!view.call?.live || !mic.enabled || offers!==1 || released) throw Error("manual speech stopped Talk");
+  await waitFor(()=>view.talkPath.textContent.includes("go2rtc sent"), "outbound bridge status");
+  const oldMic = mic, wasSent = audibleFrames;
+  closingPolls=2;
+  view.reconnectTalk.click();
+  await waitFor(()=>view.call?.live && view.remote && audibleFrames>wasSent+12,"fresh microphone offer");
+  if(oldMic.readyState!=="ended" || mic===oldMic || !mic.enabled || requests!==3 ||
+     offers!==2 || released!==1 || peak!==1 || !holdingMic || closingPolls || !view.reconnectTalk.hidden)
+    throw Error("fresh Talk failed to release the previous peer");
+  blocked();
   closingPolls=2;
   view.close.click();
-  if (card.cast || lastTrack.readyState!=="ended") throw Error("End call left voice running");
   if (released!==1 || peak !== 1 || connections || !commands.includes("end") ||
       mic.readyState !== "ended") throw Error("release");
   card.$("live").click();
   const reopened = card.$("inline").firstElementChild;
   await waitFor(()=>reopened.preview?.peer?.connectionState==="connected","reopened after release");
-  if (closingPolls || peak!==1 || requests!==3 || offers!==2 || holdingMic) throw Error("overlapping sessions on reopen");
+  if (closingPolls || peak!==1 || requests!==3 || offers!==3 || holdingMic) throw Error("overlapping sessions on reopen");
   const beforeReopen = audibleFrames;
   reopened.talk.click();
   await waitFor(()=>reopened.call?.live && audibleFrames>beforeReopen+10,"Talk after reopen");
@@ -319,7 +308,20 @@ async function waitFor(test, stage) {
   await card.testAtDoor();
   if (closingPolls || holdingMic || connections || !commands.includes("test_voice"))
     throw Error("standalone test did not wait for the camera");
-  report.textContent = "PASS · "+result+" · Talk to Jarvis to Talk, one peer · reopen and Talk · PCMU 440 Hz · return "+returnHz+" Hz · direct PCM 1250 Hz · " + label;
+  if (card.$("cast").disabled || card.$("voiceTest").disabled) throw Error("speaker still disabled");
+  card.$("castText").value = "";
+  card.$("cast").click();
+  const baseline = audibleFrames;
+  await waitFor(()=>audibleFrames > baseline+10, "voice with Live view closed");
+  await waitFor(()=>card.$("castState").textContent.includes("Finishing"),"speaker playback");
+  const beforeDrain = receivedFrames;
+  await waitFor(()=>!card.cast && !connections && !holdingVoice, "voice test detached");
+  if (receivedFrames - beforeDrain < 120) throw Error("short speaker tail " + (receivedFrames-beforeDrain));
+  const result = card.$("castState").textContent;
+  if (!/Browser [1-9]\d* packets/.test(result) || !/go2rtc [1-9]\d* packets/.test(result))
+    throw Error("missing outgoing audio checks " + result);
+  if (requests!==4 || peak!==1 || !commands.includes("end_cast")) throw Error("manual announcement used mic");
+  report.textContent = "PASS · "+result+" · Talk isolated · fresh Talk offer · reopen and Talk · PCMU 440 Hz · return "+returnHz+" Hz · direct PCM 1250 Hz · " + label;
 })().catch(e=>report.textContent="FAIL · "+e.message).finally(()=>{
   clearInterval(timer);
   cameraTrack.stop();

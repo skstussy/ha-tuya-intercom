@@ -49,6 +49,10 @@ Open Home Assistant over HTTPS using an account with camera control permission. 
 
 Choose **Talk** and grant microphone permission if prompted. With a compatible stream, video keeps playing as the microphone connects. **Mute mic** pauses your voice. **Stop talking** releases the microphone and leaves the live view open with your current listening preference. **End call** closes the connection. Hiding the page also releases it.
 
+On an administrator dashboard, Talk checks the outgoing go2rtc packet count when available. A rising count shows activity at the bridge. Verify the sound with a listener at the door.
+
+If the speaker is silent after several seconds of speaking, use **Reconnect Talk** while the microphone is active. This option appears on a compatible WebRTC preview. It releases the preview and Direct audio, then briefly restarts video with a fresh microphone connection. Stop any manual recording first. Direct audio can reconnect automatically if needed. Use **End call** before testing Jarvis.
+
 If the player lacks the extra channel or the browser cannot attach the microphone, Talk reconnects with a single connection for video and two-way audio. A brief interruption is expected in that case.
 
 The microphone indicator uses local browser statistics where available. **Sending microphone sound** requires outgoing packets and nonzero input energy. If you see **No microphone sound detected**, check the selected phone input and microphone permission. **No outgoing audio packets** means the sender stalled. End the call before retrying.

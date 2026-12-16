@@ -319,7 +319,6 @@ async def check_attendant(hass):
         linked.audio_task = None
         linked.sd_blocker = Mock(return_value=None)
         peer = AsyncMock()
-        service.peer = peer
 
         async def relay(h, data, device, allowed, status, *, on_pcm):
             assert allowed() and device == "door"
@@ -332,13 +331,20 @@ async def check_attendant(hass):
             assert speaker.async_play_media.call_args.kwargs["talk_peer"] is peer
 
         with (
+            patch.object(answer, "WAIT", 0),
+            patch.object(answer, "talk_link") as link,
             patch.object(answer, "RETURN_WAIT", 0.01),
             patch.object(direct_audio, "relay", side_effect=relay),
             patch.object(service, "conversation", side_effect=greet) as conversation,
         ):
-            service.target = speaker.resolve.return_value
-            await service.listen_and_answer(peer)
+            link.return_value.__aenter__.return_value = peer
+            # Exercise a full unanswered ring without a dashboard or a mic tap.
+            service.ring("sensor", linked.source, linked.camera)
+            await asyncio.wait_for(service.task, 3)
+            link.assert_called_once_with(hass, speaker.resolve.return_value)
             conversation.assert_awaited_once()
+            link.return_value.__aexit__.assert_awaited_once()
+            assert service.status == "Ready" and service.peer is None
             assert not linked.direct_audio and linked.audio_task is None
         speaker.async_play_media.reset_mock()
         speaker.load.return_value = b"\x01\x02" * 8000
