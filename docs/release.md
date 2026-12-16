@@ -1,5 +1,7 @@
 # Tuya Intercom 0.3.2
 
+This release includes a new video doorbell icon for Home Assistant and Marketplace, bundled in both standard and high-resolution sizes.
+
 **Talk during live video.** When go2rtc hides a running Tuya stream’s source, Home Assistant checks the saved source on the same server before opening the microphone. It reads the configuration in memory and sends only the matched alias and status to the dashboard. Ambiguous matches and changes of destination stop the call.
 
 **Test a popup without ringing the bell.** Select **Test popup** on the intercom card to open a muted 30-second view on that screen only. After a real press, the card displays the last ring time and player status for this page session. Stalled cameras now try the verified WebRTC fallback sooner.
