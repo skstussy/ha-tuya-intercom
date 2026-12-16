@@ -76,6 +76,10 @@ Check for Tuya answer feedback and read the reported call state through an exist
 
 Talk can receive audio even when the previous preview lacked a track. Test a native incoming stream on demand, mute only the microphone, and optionally send tagged notifications to one Companion phone. The native pickup check now consults versioned product details when necessary.
 
+## 0.5.6
+
+The card groups all settings and media sections in a single **Intercom controls** row, closed by default. Calls, live video and status messages stay outside it.
+
 ### Test coverage
 
 | Check | Evidence |

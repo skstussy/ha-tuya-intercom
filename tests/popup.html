@@ -116,6 +116,25 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   await settle();
   check(card.shadowRoot.getElementById("storage").textContent.includes("No card detected"), "storage report");
   const field = card.$;
+  const menu = field("controls"), toggle = menu.querySelector("summary");
+  check(!menu.open && menu.querySelectorAll(":scope > details").length===8 &&
+    !menu.contains(field("inline")) && !menu.contains(field("live")) &&
+    !menu.contains(field("test")) && !menu.contains(field("ringResult")),"collapsed menu with quick actions visible");
+  toggle.click();
+  field("record").querySelector("summary").click();
+  await card.fetch();
+  check(menu.open && field("record").open && !field("photos").open,"refresh preserves nested controls");
+  field("videos").open = true;
+  field("answering").open = true;
+  await settle();
+  await settle();
+  const savedMovie = card.movieToken;
+  card.mailToken = "playing";
+  toggle.click();
+  await settle();
+  await settle();
+  check(!menu.open && !menu.querySelector("details[open]") && card.mailToken===null &&
+    savedMovie!==card.movieToken,"collapse releases video and voicemail");
   check(card.shadowRoot.querySelector(".idle").textContent === "View closed", "viewer at rest");
   sound(Date.now()-7975);
   check(!view() && !field("caption").hidden, "sound updates the card without opening video");
@@ -254,6 +273,12 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   answer();
   await settle();
   check(field("inline").contains(view()) && !view().player.muted && !rawMic, "card opens in place with sound only");
+  const activePlayer = view();
+  toggle.click();
+  await settle();
+  toggle.click();
+  await settle();
+  check(!menu.open && view()===activePlayer,"collapsing settings keeps live view open");
   view().close.click();
   card.refresh();
   check(report.textContent === previous, "local test cannot simulate a real press in history");

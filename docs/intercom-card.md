@@ -7,6 +7,8 @@ type: custom:tuya-intercom-card
 entity: camera.front_door
 ```
 
+The card starts with **Intercom controls** collapsed. Expand this row for recordings, motion, photos, speaker, answering service, Audio Sentinel, phone alerts and diagnostics. Each section still opens independently. Closing the group hides private previews and stops local clip and voicemail playback. Live calls and background services continue. Controls that require administrator access remain hidden from other viewers.
+
 Tap **Incoming call** to open the video here with sound on. On-demand **Live view** starts muted. Tap **Listen** for incoming audio and **Talk** for a compatible speaker connection. The linked event and camera must belong to the same device. See [live view and two-way talk](live-view.md) for stream discovery.
 
 ## Phone alerts

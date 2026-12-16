@@ -1252,7 +1252,7 @@
         devices.includes(entities[id]?.device_id));
       return { entity: cameras.length === 1 ? cameras[0] : "camera.front_door" };
     }
-    getCardSize() { return 8; }
+    getCardSize() { return this.$("controls")?.open ? 11 : 4; }
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
@@ -1300,11 +1300,17 @@
             color:inherit;border-radius:12px;min-height:40px;padding:0 12px;max-width:100%;box-sizing:border-box}
           button{font-weight:600} button:disabled,select:disabled{cursor:default;opacity:.55}
           button:focus-visible,summary:focus-visible,select:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
-          details{border-bottom:1px solid var(--line);padding:0 17px}
-          details:last-of-type{border:0}
-          summary{min-height:59px;display:flex;align-items:center;gap:10px;font-weight:600}
+          #controls>summary{padding:0 17px;min-height:50px}
+          #controls>summary::after{margin-left:auto}
+          #controls[open]>summary{background:var(--secondary-background-color,#808c9612)}
+          #controls>details{border-top:1px solid var(--line);padding:0 17px}
+          summary{min-height:50px;display:flex;align-items:center;gap:10px;font-weight:600;list-style:none}
+          summary:focus-visible{outline-offset:-3px}
           summary::-webkit-details-marker{display:none}
-          summary::after{content:"›";font-size:21px;color:var(--soft)} details[open] summary::after{transform:rotate(90deg)}
+          summary::after{content:"";width:7px;height:7px;flex:none;margin-right:4px;color:var(--soft);
+            border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}
+          details[open]>summary::after{transform:rotate(45deg)}
+          @media(prefers-reduced-motion:no-preference){summary::after{transition:transform .16s ease}}
           summary span{margin-left:auto;text-align:right;color:var(--soft);font-size:12px;font-weight:500}
           summary ha-icon{color:var(--primary-color);--mdc-icon-size:21px}
           .row{width:100%;justify-content:space-between;flex-wrap:wrap;min-height:44px}
@@ -1372,6 +1378,8 @@
           </div>
           <small id="ringResult" role="status"></small>
           <small id="bridgeNote" role="status"></small>
+          <details id="controls">
+            <summary><ha-icon icon="mdi:tune-variant"></ha-icon>Intercom controls</summary>
           <details id="record">
             <summary><ha-icon icon="mdi:motion-sensor"></ha-icon>Recording &amp; motion<span id="motionState"></span></summary>
             <section>
@@ -1511,10 +1519,17 @@
               </div>
             </section>
           </details>
+          </details>
           <small role="alert" id="error"></small>
         </ha-card>`;
       const el = this.$;
       el("inline").refresh = () => this.refresh();
+      el("controls").ontoggle = () => {
+        if (el("controls").open) return;
+        // Close private players and clear previews using each section's existing
+        // cleanup. Live calls and background services are independent of this menu.
+        for (const section of el("controls").querySelectorAll("details[open]")) section.open = false;
+      };
       el("localTab").onclick = () => this.videoTab(false);
       el("sdTab").onclick = () => this.videoTab(true);
       el("videos").ontoggle = () => { if (!el("videos").open) this.dropVideo(); };
