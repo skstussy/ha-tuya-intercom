@@ -72,6 +72,8 @@ class Door:
         self.silence_until = 0
         self.talk_until = 0
         self.talk_owner = None
+        self.cast_owner = None
+        self.cast_until = 0
         self.lock = asyncio.Lock()
 
     @property
@@ -129,17 +131,20 @@ class Door:
 
     @callback
     def on_update(self, changes=None, times=None):
+        stamp = motion_update(changes, times, time() * 1000, self.last_stamp)
+        if not stamp or not self.hass.is_running:
+            return
+        # The latest report can explain a missing photo even if saving is off.
+        self.last_stamp = stamp
         if (
             not self.capture
             or monotonic() < self.next_capture
             or (self.capture_task and not self.capture_task.done())
         ):
             return
-        stamp = motion_update(changes, times, time() * 1000, self.last_stamp)
-        if stamp and self.hass.is_running:
-            self.last_stamp = stamp
-            self.next_capture = monotonic() + 10
-            self.capture_task = self.hass.async_create_task(self.snapshot())
+        self.next_capture = monotonic() + 10
+        self.photo_status = "Taking motion photo…"
+        self.capture_task = self.hass.async_create_task(self.snapshot())
 
     async def snapshot(self, manual=False):
         target = self.camera
@@ -206,10 +211,12 @@ class Door:
             ],
             "speaker": player,
             "motion": bool(device and "movement_detect_pic" in device.status),
+            "last_motion": int(self.last_stamp / 1000) or None,
             "images": [image["time"] for image in self.saved],
             "saving": self.capture,
             "photo_status": self.photo_status,
             "sentinel": monitor.status,
+            "audio_hint": monitor.hint,
             "monitoring": bool(monitor.task and not monitor.task.done()),
             "last": monitor.last,
             "admin": user.is_admin,
@@ -236,6 +243,9 @@ class Door:
                 "end",
                 "answer",
                 "test_voice",
+                "browser_voice",
+                "cast",
+                "end_cast",
                 "mail",
                 "delete_mail",
             ]
@@ -243,6 +253,8 @@ class Door:
         vol.Optional("enabled"): bool,
         vol.Optional("timestamp"): int,
         vol.Optional("pipeline"): vol.All(str, vol.Length(max=128)),
+        vol.Optional("message"): vol.All(str, vol.Length(max=180)),
+        vol.Optional("chime"): bool,
         vol.Optional("delivery"): vol.All(str, vol.Length(max=160)),
         vol.Optional("sounds"): [vol.In(SOUNDS)],
         vol.Optional("threshold"): vol.All(
@@ -298,6 +310,48 @@ async def door_command(hass, connection, msg):
         return
     if action != "status" and not user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    if action in ("browser_voice", "cast", "end_cast"):
+        if action == "end_cast":
+            if door.cast_owner is connection:
+                door.cast_owner = None
+                door.cast_until = 0
+                door.silence_until = max(monotonic() + 2, door.talk_until + 2)
+            connection.send_result(msg["id"], True)
+            return
+        if (
+            not door.speaker
+            or not check(entity, POLICY_CONTROL)
+            or not check(door.speaker.entity_id, POLICY_CONTROL)
+        ):
+            connection.send_error(msg["id"], "unauthorized", "Speaker control required")
+            return
+        if (
+            door.talk_until > monotonic()
+            or door.speaker.playing
+            or (door.cast_owner is not connection and door.cast_until > monotonic())
+            or (door.attendant.task and not door.attendant.task.done())
+        ):
+            connection.send_error(msg["id"], "busy", "Speaker busy")
+            return
+        if action == "browser_voice":
+            try:
+                wav = await door.attendant.browser_voice(
+                    msg.get("pipeline"),
+                    msg.get("message", "").strip(),
+                    chime=msg.get("chime", False),
+                )
+            except Exception:  # noqa: BLE001 - never return TTS data in an error
+                connection.send_error(
+                    msg["id"], "unavailable", "Unable to synthesize voice"
+                )
+                return
+            connection.send_result(msg["id"], {"wav": wav})
+            return
+        door.cast_owner = connection
+        door.cast_until = monotonic() + 6
+        door.silence_until = door.cast_until + 2
+        connection.send_result(msg["id"], True)
         return
     if action == "mail":
         item = next(

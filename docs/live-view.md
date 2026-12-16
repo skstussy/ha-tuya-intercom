@@ -7,10 +7,10 @@ For the motion gallery, Audio Sentinel, speaker announcements and phone notifica
 Keep the linked **Doorbell picture** entry. After updating, restart Home Assistant and fully refresh each browser or reopen the companion app. No extra dashboard resource, automation or Browser Mod installation is required.
 
 1. Open the Tuya camera directly and check live video. Then leave a Home Assistant dashboard open on each screen you want to test.
-2. Press the physical button once. Each connected dashboard with read access to the event, Ring sensor and camera should open its own muted view. There must be exactly one enabled Tuya camera on the event’s device.
-3. Tap **Listen** to hear the visitor when audio is available. **Mute** silences that screen. Use **Keep open** for a longer conversation. Otherwise the view closes 30 seconds after the last ring, including during talk. Close it early with **×** or Escape.
+2. Press the physical button once. Each connected dashboard with read access to the event, Ring sensor and camera should show **Incoming call** on the matching card or in the current dashboard. There must be exactly one enabled Tuya camera on the event’s device.
+3. Tap the alert to open video in place with incoming sound enabled. Your microphone stays off. Only **Talk** takes over from the answering service. **Mute** silences this screen. Close the player with **×**.
 
-The five-second Ring sensor and the popup have separate timers. A new picture can extend both. Check the [walk-by test](devices.md) on your model. Suspended apps, locked phones and disconnected tabs can miss a ring. Past rings are never replayed. Every eligible dashboard may show live video, including shared screens. Each player can use camera bandwidth.
+An unopened alert expires after 30 seconds. An opened player stays open until dismissed or disconnected. The five-second Ring sensor works independently. Check the [walk-by test](devices.md) on your model. Suspended apps, locked phones and disconnected tabs can miss a ring. Past rings are never replayed.
 
 ## Check the door at any time
 
@@ -18,7 +18,7 @@ The lower-right controls stay inside the picture. **Listen** enables incoming au
 
 When Audio Sentinel is running, an eight-second caption appears at the top right for a new detection on this doorbell. The caption works even with the player muted.
 
-Use **Test popup** on the card to open a 30-second muted preview on this screen. It does not trigger the Ring sensor, automations or other dashboards. A real press can leave a **Last ring on this screen** message with the time and player status. It lasts for the current page session. The message describes playback on this screen only.
+Use **Test call** on the card to show the incoming call alert on this screen. It does not trigger the Ring sensor, automations or other dashboards. A real press can leave a **Last ring on this screen** message with the time and player status. It lasts for the current page session. The message describes playback on this screen only.
 
 Edit the dashboard, choose **Add card → Manual**, and substitute the camera entity from the Tuya device.
 
@@ -27,13 +27,13 @@ type: custom:tuya-intercom-card
 entity: camera.front_door
 ```
 
-**Live view** opens on that screen only and stays open until dismissed. The card and ring popup share the same player. A preview or a silent feed can mean the source lacks video or audio tracks. Check the original camera before changing the integration.
+**Live view** opens muted on that screen. Choose **Listen** for incoming sound. A preview or a silent feed can mean the source lacks video or audio tracks. Check the original camera before changing the integration.
 
 ## Set up talk
 
-If the original Tuya camera stalls, ends or shows only a preview, the popup can use the matched go2rtc stream for receive-only playback. It checks the device match before connecting. Microphone access remains a separate user action.
+If the original Tuya camera stalls, ends or shows only a preview, the player can use the matched go2rtc stream for receive-only playback. It checks the device match before connecting. Microphone access remains a separate user action.
 
-Open Home Assistant over HTTPS in a browser that supports the microphone. Use a user account with camera control permission. The microphone stays off until you choose **Talk**. Grant permission in that browser if prompted. Use **Stop talking** to release it. Hiding the page or closing the popup also ends talk. **Listen** controls incoming sound separately.
+Open Home Assistant over HTTPS in a browser that supports the microphone. Use a user account with camera control permission. The microphone stays off until you choose **Talk**. Grant permission in that browser if prompted. Use **Stop talking** to release it. Hiding the page or closing the player also ends talk. Stopping Talk leaves incoming sound on unless you chose **Mute**.
 
 ### Native camera talk
 
@@ -52,7 +52,7 @@ The named stream path requires unrestricted entity read access in addition to ca
 
 When go2rtc hides the source during playback, Home Assistant verifies the active Tuya alias against the same server’s saved configuration. This reads the YAML in memory on the HA server and checks for one direct source with the expected device ID. Keep the management API private. If the config is unavailable or disagrees with the doorbell, close the player, check the saved stream and try again. Never post that file or copy its contents into a card.
 
-| Popup message | Check |
+| Player message | Check |
 | --- | --- |
 | No matching Tuya Smart stream | The server must expose a direct `tuya://` producer with a matching `device_id`. RTSP restreams, masked IDs and mixed sources cannot be verified. Use a plain alias without identifiers or credentials. |
 | Multiple matching streams | Keep one unambiguous direct source for the doorbell on the selected server. The integration will not guess between HD and SD aliases. |

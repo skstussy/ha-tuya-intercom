@@ -1,13 +1,13 @@
-# Tuya Intercom 0.4.0
+# Tuya Intercom 0.4.1
 
-**An optional answering service** can handle a ring when nobody selects Talk within 20 seconds. It uses the English speech engines and voice from a selected Wyoming pipeline, including custom Piper voices. It answers a short list of questions without sending them to the conversation agent. Visitors can ask to leave a voice message after a recording notice. Home Assistant keeps the latest ten messages for administrators.
+**Incoming call** pulses on the dashboard for 30 seconds. Tap it to watch and listen in place. Only **Talk** requests the microphone and stops automatic answering. On-demand **Live view** starts muted.
 
-The service starts off. Test the speaker and incoming audio with someone outside before enabling it. Pickup in the Tuya Smart app is invisible to the integration. Use Talk in this integration to take over. See the [setup and privacy guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.0/docs/answering.md).
+**Motion gallery** shows **Auto on** or **Auto off** alongside the photo count. Check the latest motion report even if a photo failed. If you upgraded from 0.3.2, check **Save motion photos** once.
 
-**Listen and Talk now sit inside the video.** Blue means incoming sound is enabled. While the microphone is connecting, tap **Cancel** to stop. A red **Stop talking** control indicates the microphone is on. A small meter responds to the outgoing track when the browser supports it. Reduced motion preferences are respected.
+**Audio Sentinel** checks the doorbell’s incoming audio counters when a connection stalls. Some cameras advertise a microphone but supply no packets. The new diagnostics help identify this issue. They cannot recover a missing feed.
 
-**Audio Sentinel captions** show the strongest new detection and confidence on the matching live video and card for eight seconds. Sounds leave the popup timer alone and never open a camera or microphone. Monitoring must already be enabled. The last detection remains in the Sentinel section until monitoring stops.
+**Speaker** adds **WebRTC chime** and **Answering service** adds **Speak via WebRTC**. These manual tests use the browser’s Talk connection without opening its microphone. Short backend clips now have extra time to play. Keep automatic answering off until someone at the door can hear **Test voice at door** and you can hear them.
 
-Update, restart Home Assistant, then refresh each dashboard or reopen the mobile app. Keep the existing integration and card. Use **Test popup** to try the layout. Check that someone outside can hear you before relying on Talk.
+Keep the linked entry and card. Update, restart Home Assistant and refresh each dashboard or reopen the companion app. Choose **Test call** to try the new alert on one screen.
 
-[Live view](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.0/docs/live-view.md) · [Audio Sentinel](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.0/docs/intercom-card.md#audio-sentinel)
+[Live view](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.1/docs/live-view.md) · [Motion and speaker checks](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.1/docs/intercom-card.md) · [Answering service](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.1/docs/answering.md)

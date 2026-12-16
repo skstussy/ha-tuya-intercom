@@ -29,6 +29,8 @@ One device reported category `sp` in Home Assistant Core 2026.12.2. The table su
 
 In a separate test on 0.2.0, a physical press turned the Ring sensor on for five seconds. A walk-by left it off. Talk works in the Tuya Smart app on this unit. The [Intercom player](live-view.md) received an audio track during muted playback. Confirm audibility in each direction with someone at the door.
 
+On 0.4.0, phone Talk reached the door speaker. During passive listening, go2rtc 1.10.0 advertised incoming PCMU at 8 kHz. Both HD and SD tests showed video packets and no incoming microphone packets. The owner confirmed that an answered call in Tuya Smart carried sound both ways. Check passive listening separately from a two-way call.
+
 ## Report another model
 
 Use the device’s **Download diagnostics** action locally. For a public issue, type only the model, firmware if known, Home Assistant version, integration version and relevant field names from `status` and `function`. Include the results of the three physical tests above.

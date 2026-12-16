@@ -16,6 +16,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .clips import TEST_SOUND
 from .const import DOMAIN
 from .media_player import clip_wave
 from .monitor import pcm_reader
@@ -302,6 +303,26 @@ class Attendant:
             "music", media, require_delivery=True, expected_target=target
         )
 
+    async def browser_voice(self, pipeline, message, *, chime=False):
+        """Synthesize a bounded clip for explicit playback via the dashboard peer."""
+        speaker = self.door.speaker
+        if not speaker or not speaker.volume_level:
+            raise ValueError
+        if chime:
+            prompt = TEST_SOUND
+        else:
+            pipe = voices(self.hass).get(pipeline)
+            if not pipe:
+                raise ValueError
+            prompt = self.prompt(
+                pipe, message or "Hello. This is a doorbell speaker test."
+            )
+        pcm = await speaker.load(prompt)
+        wav = await self.hass.async_add_executor_job(
+            clip_wave, pcm, speaker.volume_level
+        )
+        return base64.b64encode(wav).decode("ascii")
+
     async def say(self, text):
         self.status = "Speaking at door"
         pipe = self.check()
@@ -312,7 +333,11 @@ class Attendant:
         self.speaking = True
         try:
             await speaker.async_play_media(
-                "music", media, require_delivery=True, expected_target=self.target
+                "music",
+                media,
+                require_delivery=True,
+                expected_target=self.target,
+                active_conversation=True,
             )
         finally:
             self.speaking = False

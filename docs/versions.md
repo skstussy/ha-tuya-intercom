@@ -40,15 +40,19 @@ Audio Sentinel tries the matched go2rtc audio stream before the native Tuya came
 
 Listen and Talk appear over the video. A microphone meter shows outgoing activity on supported browsers. Short, camera-specific captions display Audio Sentinel detections. The optional [answering service](answering.md) uses local speech recognition and text to speech.
 
+## 0.4.1
+
+Tap a pulsing alert to open inline video with incoming sound. New controls test chimes and speech through WebRTC. The motion gallery shows automatic capture status and the latest motion report separately.
+
 ### Test coverage
 
 | Check | Evidence |
 | --- | --- |
-| Event selection, timing, cloud responses, stream matching, linked controls, SD status, sound events and visitor questions | 29 offline tests. |
+| Event selection, timing, cloud responses, stream matching, linked controls, SD status, audio counters, sound events and visitor questions | 30 offline tests. |
 | Home Assistant event handling | On Core 2026.12.2 a simulated event produced a pulse, a timed reset and clean recovery after a disconnect. |
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
 | Dashboard and permissions | Automated tests use simulated cameras and users. |
-| Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. Audio at the door still needs confirmation. |
+| Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. Incoming audio and automated announcements still need physical verification. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

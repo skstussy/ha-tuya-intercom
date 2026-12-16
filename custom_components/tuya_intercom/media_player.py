@@ -33,6 +33,11 @@ CLIPS = f"{DOMAIN}_clips"
 DELIVERED = f"{DOMAIN}_delivered"
 
 
+def speaker_pcm(pcm):
+    """Allow time for Tuya to open and drain the return channel on short clips."""
+    return bytes(RATE * 2) + pcm + bytes(RATE * 2 * 4)
+
+
 def clip_wave(pcm, volume):
     data = io.BytesIO()
     with wave.open(data, "wb") as output:
@@ -137,7 +142,10 @@ class DoorSpeaker(MediaPlayerEntity):
                     raise ValueError
 
     async def async_play_media(self, media_type, media_id, **kwargs):
-        if self.playing or self.door.talk_until > monotonic():
+        if (
+            self.playing
+            or max(self.door.talk_until, self.door.cast_until) > monotonic()
+        ):
             raise HomeAssistantError("Doorbell speaker busy")
         token = secrets.token_hex(24)
         self.playing = asyncio.Event()
@@ -145,6 +153,10 @@ class DoorSpeaker(MediaPlayerEntity):
         failure = "Unable to prepare the local speaker clip"
         try:
             pcm = await self.load(media_id)
+            # A conversation already holds the camera open. Long silence there
+            # would discard the beginning of the visitor's answer.
+            if not kwargs.get("active_conversation"):
+                pcm = speaker_pcm(pcm)
             clip = await self.hass.async_add_executor_job(
                 clip_wave, pcm, self.volume_level
             )
@@ -173,10 +185,13 @@ class DoorSpeaker(MediaPlayerEntity):
                     await asyncio.wait_for(self.playing.wait(), timeout=duration + 1)
                 except TimeoutError:
                     pass
-            if kwargs.get("require_delivery") and (
-                self.playing.is_set() or token not in self.hass.data.get(DELIVERED, ())
+            if (self.playing.is_set() and kwargs.get("require_delivery")) or (
+                not self.playing.is_set()
+                and token not in self.hass.data.get(DELIVERED, ())
             ):
-                failure = "The doorbell bridge did not fetch the complete prompt"
+                failure = (
+                    "Doorbell playback stopped or the bridge did not fetch the clip"
+                )
                 raise ValueError
         except Exception:  # noqa: BLE001 - redact provider errors and temporary media links
             raise HomeAssistantError(failure) from None

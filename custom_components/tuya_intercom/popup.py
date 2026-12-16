@@ -40,7 +40,7 @@ async def async_setup_popup(hass):
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, talk_route)
-    frontend.add_extra_js_url(hass, f"{URL}?v=0.4.0")
+    frontend.add_extra_js_url(hass, f"{URL}?v=0.4.1")
 
 
 def paired_camera(registry, source_id):

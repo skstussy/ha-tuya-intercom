@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.4.0](docs/release.md)** adds in-video Listen and Talk controls, an animated microphone meter and live [Audio Sentinel captions](docs/intercom-card.md#audio-sentinel). An optional [answering service](docs/answering.md) handles unanswered rings and private voice messages. Keep your linked entry, restart Home Assistant and refresh each dashboard. [Set up live view and talk](docs/live-view.md).
+**[Tuya Intercom 0.4.1](docs/release.md)** shows a pulsing **Incoming call** button on connected dashboards. Tap to see and hear the visitor in place. Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md). [Set up live view and talk](docs/live-view.md).
 
 ## Connect your existing doorbell
 
@@ -43,7 +43,7 @@ You can run this check with Home Assistant’s [built-in Tuya integration](https
 
 ## Add a dashboard card
 
-The ring popup works without adding a card. For on-demand viewing, add this manual card and replace the camera entity with yours.
+The incoming call alert works without adding a card. For on-demand viewing, add this manual card and replace the camera entity with yours.
 
 ```yaml
 type: custom:tuya-intercom-card

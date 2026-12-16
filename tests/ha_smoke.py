@@ -155,6 +155,12 @@ async def check_attendant(hass):
         speaker.async_play_media.assert_not_awaited()
         await service.test_voice("test")
         speaker.async_play_media.assert_awaited_once()
+        speaker.load.return_value = b"\x01\x02" * 8000
+        assert (await service.browser_voice("test", "Hello")).startswith("UklG")
+        assert tts_id.call_args.args[1] == "Hello"
+        assert (await service.browser_voice(None, "", chime=True)).startswith("UklG")
+        speaker.load.assert_awaited_with(media_player.TEST_SOUND)
+        speaker.async_play_media.assert_awaited_once()
         assert not service.messages
         tts_id.reset_mock()
         service.target = speaker.resolve.return_value
@@ -243,6 +249,10 @@ async def main():
                 async_on_unload=Mock(),
             )
             linked = door.Door(hass, entry)
+            linked.on_update(["doorbell_pic"])
+            assert not linked.last_stamp
+            linked.on_update(["movement_detect_pic"])
+            assert linked.last_stamp and not linked.capture_task
             linked.capture = True
             linked.gallery = AsyncMock()
             linked.attendant.store = AsyncMock()
@@ -276,6 +286,8 @@ async def main():
             speaker = media_player.DoorSpeaker(linked)
             speaker.hass = hass
             data = await speaker.load(media_player.TEST_SOUND)
+            framed = media_player.speaker_pcm(data)
+            assert framed == bytes(16000) + data + bytes(64000)
             wav = media_player.clip_wave(data, 0.5)
             assert wav.startswith(b"RIFF")
             hass.data[media_player.CLIPS] = {"demo": wav}

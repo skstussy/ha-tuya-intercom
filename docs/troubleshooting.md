@@ -24,9 +24,19 @@ Check the sensor’s `source_entity` attribute in **Developer tools → States**
 
 Check the event that changed in **Activity**, then inspect the automation trace. Confirm the selected entity is **Doorbell picture**. The 0.1.0 Ring sensor can trigger on motion. A picture can also be generated on reconnect by some devices. Repeat the [device test](devices.md) and disable the automation if it is unreliable.
 
-## Ring works but the dashboard stays closed
+## Motion is on but the gallery is empty
+
+Check **Recording & motion → Motion alarm** and **Motion gallery → Save motion photos** separately. **Auto off** means earlier pictures remain visible but no new automatic photos are saved. Older versions through 0.3.2 forgot this setting on restart.
+
+Walk across the camera view without ringing. Look for a new **Last motion report** time. If it stays unchanged, check sensitivity and motion events in Tuya Smart. If the time advances but a picture is missing, allow ten seconds between attempts and try **Take photo** to test the camera connection. SD clips are separate and can be checked in Tuya Smart.
+
+## Ring works but no incoming call appears
 
 Refresh every dashboard after the update. Check that the linked picture event and a single enabled Tuya camera belong to the same device. The viewing account needs access to the Ring sensor, event and camera. Open the camera directly to test playback. Suspended browsers can miss live events. See [live view and talk](live-view.md) for audio and discovery checks.
+
+## The visitor hears me but I hear nothing
+
+Check the phone’s media volume and audio output. Tap **Listen** if the player asks for it. **Receiving sound** means the incoming WebRTC track carries audio energy. A silent track or missing packets points to the camera or stream. Compare the result in Tuya Smart. Test chimes and speech travel in the opposite direction.
 
 ## Live view works but Ring and SD status are unavailable
 

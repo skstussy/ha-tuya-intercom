@@ -13,6 +13,7 @@
     return panel?.component_name === "lovelace" || (!panel && !!window.loadCardHelpers);
   };
   let active, connection, unsubscribe;
+  let broadcast;
   // Per dashboard session only. No images, identifiers or history go to storage.
   const lastRings = new Map();
   const captions = new Set();
@@ -114,7 +115,7 @@
       try {
         let track, outbound;
         if (talk) {
-          microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+          microphone = talk === true ? await navigator.mediaDevices.getUserMedia({ audio: true }) : talk.stream;
           if (signal.aborted) {
             microphone.getTracks().forEach(track => track.stop());
             return;
@@ -136,7 +137,7 @@
               !tracks.some(t => t.kind === "video")) return fail();
           clearTimeout(timer);
           if (track) track.enabled = true;
-          ready(new MediaStream(tracks), track);
+          ready(new MediaStream(tracks), track, peer);
         };
         await peer.setLocalDescription(await peer.createOffer());
         send("webrtc/offer", peer.localDescription.sdp);
@@ -150,10 +151,10 @@
   template.innerHTML = `
     <style>
       ${captionStyle}
-      dialog{box-sizing:border-box;width:min(760px,96vw,max(320px,103dvh));max-width:96vw;max-height:94dvh;text-align:left;
-        padding:0;border:1px solid #ffffff21;border-radius:22px;background:#101d29;color:#f6f9fc;
-        font:500 15px/1.4 var(--ha-font-family-body,system-ui);box-shadow:0 20px 80px #0008}
-      dialog::backdrop{background:#050c14b8;backdrop-filter:blur(5px)}
+      :host{display:block;container-type:inline-size}
+      .viewer{box-sizing:border-box;width:100%;text-align:left;overflow:hidden;
+        padding:0;border-radius:16px;background:#101d29;color:#f6f9fc;
+        font:500 15px/1.4 var(--ha-font-family-body,system-ui)}
       header{display:flex;gap:11px;align-items:center;padding:13px 16px;background:linear-gradient(105deg,#112435,#112231 60%,#173647)}
       header img{width:42px;height:42px;object-fit:contain}
       header div{flex:1;min-width:0}
@@ -190,14 +191,14 @@
       #note{margin:0;color:#c0cedb;font-size:13px;flex:1;min-width:0}
       footer button{border:1px solid #ffffff21;white-space:nowrap;min-height:42px;padding:0 12px;font-size:13px}
       @media(hover:hover){.dock button:enabled:hover{box-shadow:inset 0 0 0 1px #ffffff80}}
-      @media(max-width:480px){
+      @container(max-width:480px){
         header{padding:10px;gap:6px} header img{width:35px;height:35px} h2{font-size:17px}
         .dock{right:7px;bottom:7px}.dock button{font-size:13px;padding:0 10px;gap:5px}
         footer{padding:9px 12px;flex-wrap:wrap} #note{min-width:110px}
         tuya-sound-caption{right:8px;top:8px}
       }
       @media(prefers-reduced-motion:no-preference){
-        dialog[open]{animation:openView .22s ease-out}
+        .viewer{animation:openView .22s ease-out}
         @keyframes openView{from{transform:translateY(12px) scale(.985);opacity:.25}}
         #talk[data-mic=pending] #mic{animation:breathe .85s infinite alternate}
         #talk[data-mic=on]{animation:broadcast 1.6s ease-out infinite}
@@ -209,9 +210,9 @@
       @media(prefers-reduced-motion:reduce){#meter{display:none}}
       [hidden]{display:none!important}
     </style>
-    <dialog aria-labelledby="title">
+    <section class="viewer" aria-labelledby="title">
       <header><img src="/tuya_intercom/icon.png" alt=""><div><h2 id="title"></h2><small id="status"></small></div>
-        <button id="close" aria-label="Close live view" autofocus>×</button></header>
+        <button id="close" aria-label="Close live view">×</button></header>
       <div class="stage">
         <div id="view"></div>
         <tuya-sound-caption id="caption"></tuya-sound-caption>
@@ -232,33 +233,34 @@
       </div>
       <footer>
         <p id="note" role="status">Checking two-way audio…</p>
-        <button id="retry" hidden>Retry video</button><button id="keep">Keep open</button>
+        <button id="retry" hidden>Retry video</button>
       </footer>
-    </dialog>`;
+      <div id="incomingAudio" role="status" style="padding:0 16px 10px;font-size:13px;color:#99e7f6" hidden></div>
+    </section>`;
 
   class LiveView extends HTMLElement {
     constructor() {
       super();
       this.attachShadow({ mode: "open" }).append(template.content.cloneNode(true));
-      this.dialog = this.shadowRoot.querySelector("dialog");
       for (const element of this.shadowRoot.querySelectorAll("[id]")) this[element.id === "title" ? "heading" : element.id] = element;
       this.close.onclick = () => this.dismiss();
-      this.dialog.oncancel = e => { e.preventDefault(); this.dismiss(); };
-      this.dialog.onclose = () => this.dismiss();
-      this.keep.onclick = () => this.schedule(false);
-      this.listen.onclick = () => this.sound(!this.muted);
+      this.addEventListener("keydown", e => { if (e.key === "Escape") this.dismiss(); });
+      this.listen.onclick = () => {
+        this.explicitMute = !this.muted;
+        this.sound(!this.muted);
+      };
       this.talk.onclick = () => this.call ? this.stop() : this.start();
       this.retry.onclick = () => this.load();
       this.muted = true;
     }
 
-    open(camera, automatic, test = false) {
+    open(camera, listen) {
       this.camera = camera;
-      this.test = test;
+      this.muted = !listen;
+      if (listen) this.prepareOutput();
       this.heading.textContent = current().states[camera].attributes.friendly_name || camera;
-      this.schedule(automatic);
-      this.dialog.showModal();
       this.load();
+      this.tick();
       const owner = connection;
       command(camera, "status").then(data => {
         if (this.isConnected && owner === connection && data?.monitoring && data.last)
@@ -267,29 +269,23 @@
       routeFor(camera).then(route => {
         this.route = Object.freeze({ ...route });
         this.controls();
-        if (this.videoFailed) this.fallback();
+        if (this.videoFailed || (!this.muted && this.playback === "Video only")) this.fallback();
       }).catch(() => { this.note.textContent = "Talk discovery failed. Reopen to retry."; });
     }
 
-    schedule(automatic) {
-      this.deadline = automatic ? Date.now() + 30000 : 0;
-      this.keep.hidden = !automatic;
-      this.tick();
-    }
-
     tick() {
-      const seconds = Math.ceil((this.deadline - Date.now()) / 1000);
-      if (this.deadline && seconds <= 0) return this.dismiss();
-      const prefix = this.deadline ? (this.test ? "Test" : "Doorbell") + " • " + seconds + "s · " : "";
-      this.status.textContent = prefix + (this.playback || "Connecting…");
+      this.status.textContent = this.playback || "Connecting…";
       this.status.classList.toggle("live", /^(Live|WebRTC|Video only)/.test(this.playback || ""));
+      this.checkAudio();
       const report = this.ringReport;
       if (report && this.playback) report.result = this.playback;
     }
 
     async load() {
       this.stop();
+      this.disconnectOutput();
       this.cancelPreview();
+      this.audioPeer = null;
       this.videoFailed = false;
       this.triedPreview = false;
       this.view.replaceChildren();
@@ -297,9 +293,9 @@
       this.playback = "Connecting…";
       this.retry.hidden = true;
       this.listen.disabled = true;
-      this.muted = true;
-      this.listenLabel.textContent = "Listen";
-      this.listen.setAttribute("aria-pressed", "false");
+      this.listenLabel.textContent = this.muted ? "Listen" : "Mute";
+      this.listen.setAttribute("aria-pressed", String(!this.muted));
+      this.incomingAudio.hidden = true;
       this.capable = false;
       this.streamType = undefined;
       this.controls();
@@ -317,7 +313,7 @@
         const state = hass.states[this.camera];
         if (!state || state.state === "unavailable") throw Error();
         const player = this.player = document.createElement("ha-camera-stream");
-        Object.assign(player, { hass, stateObj: state, muted: true, controls: false,
+        Object.assign(player, { hass, stateObj: state, muted: this.muted, controls: false,
           fitMode: "contain", aspectRatio: 16 / 9 });
         player.addEventListener("camera-capabilities-changed", e => {
           this.capable = !!e.detail.capabilities?.two_way_audio;
@@ -347,6 +343,11 @@
           this.playback = s.type === "mjpeg" ? "Preview" : s.hasAudio ? "Live" : "Video only";
           this.videoFailed = s.type === "mjpeg";
           this.listen.disabled = !s.hasAudio;
+          if (s.hasAudio && !this.muted && !this.outputNode) this.sound(false);
+          if (!s.hasAudio && !this.muted) {
+            this.audioMessage("No incoming audio track on this stream.");
+            this.fallback();
+          }
           this.tick();
         });
         player.addEventListener("load", () => {
@@ -396,9 +397,9 @@
         const latest = await routeFor(this.camera);
         if (session.signal.aborted || this.call) return;
         if (!latest.allowed || latest.stream !== this.route.stream) return failed();
-        await bridge(current(), latest.stream, session.signal, stream => {
+        await bridge(current(), latest.stream, session.signal, (stream, _track, peer) => {
           if (session.signal.aborted || !this.isConnected || this.call) return;
-          if (!this.videoFailed && this.playback !== "Connecting…") return this.cancelPreview();
+          if (!this.videoFailed && this.playback !== "Connecting…" && this.playback !== "Video only") return this.cancelPreview();
           clearTimeout(this.watchdog);
           this.player = document.createElement("video");
           Object.assign(this.player, { autoplay: true, muted: this.muted, playsInline: true, srcObject: stream });
@@ -414,18 +415,104 @@
           this.retry.hidden = true;
           this.playback = "Connecting WebRTC…";
           this.view.replaceChildren(this.player);
+          session.peer = peer;
+          this.useAudio(peer, stream);
           this.controls();
         }, failed);
       } catch { failed(); }
     }
 
+    prepareOutput() {
+      // A mobile browser may require user activation long before WebRTC connects.
+      if (!window.AudioContext) return;
+      try {
+        this.outputContext ||= new AudioContext();
+        this.outputContext.resume().catch(() => {});
+      } catch { /* The media element is still the primary output. */ }
+    }
+
+    disconnectOutput() {
+      this.outputNode?.disconnect();
+      this.outputNode = null;
+    }
+
+    audioMessage(text) {
+      this.incomingAudio.hidden = !text;
+      if (this.incomingAudio.textContent !== text) this.incomingAudio.textContent = text;
+    }
+
+    useAudio(peer, stream) {
+      this.disconnectOutput();
+      this.audioPeer = peer;
+      this.listen.disabled = !stream.getAudioTracks().length;
+      if (this.listen.disabled) {
+        this.audioMessage("No incoming audio track from the doorbell.");
+        return;
+      }
+      this.sound(this.muted);
+    }
+
+    async checkAudio() {
+      const peer = this.audioPeer;
+      if (this.muted || this.listen.disabled || !peer?.getStats || this.checking || !this.isConnected) return;
+      this.checking = true;
+      try {
+        const stats = await peer.getStats();
+        if (peer !== this.audioPeer || this.muted || !this.isConnected) return;
+        let packets = 0, energy = 0, measured = false;
+        stats.forEach(stat => {
+          if (stat.type !== "inbound-rtp" || (stat.kind || stat.mediaType) !== "audio") return;
+          packets += stat.packetsReceived || 0;
+          if (Number.isFinite(stat.totalAudioEnergy)) {
+            energy += stat.totalAudioEnergy;
+            measured = true;
+          }
+        });
+        const now = Date.now();
+        if (packets > this.packets) this.lastPacket = now;
+        if (energy > this.energy) this.lastSound = now;
+        this.packets = packets;
+        this.energy = energy;
+        if (now - this.lastPacket > 4500) this.audioMessage("No audio packets from the doorbell. Retry video.");
+        else if (measured && now - this.lastSound > 6000) this.audioMessage("Audio connected · No sound detected at the door.");
+        else if (measured && energy > 0) this.audioMessage("Receiving sound from the door");
+        else if (packets) this.audioMessage("Receiving audio packets");
+      } catch { /* Some mobile players do not expose receiver statistics. */ }
+      finally { this.checking = false; }
+    }
+
     sound(muted) {
       const target = this.remote || this.player;
       if (!target) return;
+      this.disconnectOutput();
+      if (!muted && !this.outputContext) this.prepareOutput();
       target.muted = this.muted = muted;
-      if (target.videoElement) target.videoElement.muted = muted;
+      const media = target.videoElement || target;
+      media.muted = muted;
       this.listenLabel.textContent = muted ? "Listen" : "Mute";
       this.listen.setAttribute("aria-pressed", String(!muted));
+      this.packets = this.energy = 0;
+      this.lastPacket = this.lastSound = Date.now();
+      this.audioMessage("");
+      const token = this.soundAttempt = Symbol();
+      if (muted || !media.play || !media.paused) return;
+      media.play()?.catch(error => {
+        if (!this.isConnected || token !== this.soundAttempt ||
+            (this.remote || this.player) !== target || error.name === "AbortError") return;
+        if (error.name === "NotAllowedError" && media.srcObject?.getAudioTracks?.().length &&
+            this.outputContext?.state === "running") {
+          try {
+            media.muted = true;
+            this.outputNode = this.outputContext.createMediaStreamSource(media.srcObject);
+            this.outputNode.connect(this.outputContext.destination);
+            media.play()?.catch(() => this.failed());
+            return;
+          } catch { this.disconnectOutput(); }
+        }
+        this.sound(true);
+        this.audioMessage("Sound blocked. Tap Listen to retry.");
+        media.play()?.catch(() => {});
+      });
     }
 
     micOn(track) {
@@ -491,6 +578,8 @@
 
     async start() {
       if (this.talk.disabled || document.hidden || !this.isConnected || this.call) return;
+      broadcast?.abort();
+      if (this.muted && !this.explicitMute && !this.listen.disabled) this.sound(false);
       const session = this.call = new AbortController();
       session.native = this.nativeTalk;
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches && window.AudioContext) {
@@ -532,7 +621,7 @@
         if (session.signal.aborted) return;
         if (!latest.allowed || !latest.stream || latest.stream !== this.route.stream)
           return fail({name: "RouteChanged"});
-        await bridge(current(), latest.stream, session.signal, (stream, track) => {
+        await bridge(current(), latest.stream, session.signal, (stream, track, peer) => {
           if (session.signal.aborted) return;
           if (document.hidden || !this.isConnected) return this.stop();
           this.remote = document.createElement("video");
@@ -546,6 +635,7 @@
           this.listen.disabled = !stream.getAudioTracks().length;
           this.playback = "Live · WebRTC";
           this.view.append(this.remote);
+          this.useAudio(peer, stream);
           this.micOn(track);
         }, fail, true);
       } catch (error) { fail(error?.code === "busy" ? {name: "SpeakerBusy"} : error); }
@@ -568,51 +658,151 @@
         this.remote.remove();
         this.remote = null;
         if (this.player) this.player.hidden = false;
-        if (this.isConnected) this.load();
+        if (this.isConnected) {
+          if (this.preview?.peer?.connectionState === "connected" && this.player?.srcObject) {
+            this.useAudio(this.preview.peer, this.player.srcObject);
+          } else this.load();
+        }
       }
       this.controls();
     }
 
     dismiss() {
-      this.dialog.close();
       this.remove();
     }
 
     disconnectedCallback() {
       clearTimeout(this.watchdog);
       clearTimeout(this.fallbackTimer);
+      this.disconnectOutput();
+      this.outputContext?.close().catch(() => {});
+      this.outputContext = null;
       this.cancelPreview();
       this.stop();
       this.view.replaceChildren();
       if (active === this) active = undefined;
+      this.hostSlot?.refresh?.();
+      if (this.hostSlot?.kind === "dashboard" && !this.hostSlot.childElementCount) this.hostSlot.remove();
     }
   }
   customElements.define("tuya-intercom-view", LiveView);
 
-  function show(camera, automatic, test = false) {
-    if (!current()?.states?.[camera] || !camera.startsWith("camera.")) return;
-    let report;
-    if (automatic && !test) {
-      report = { time: new Date().toLocaleTimeString(), result: "Opening…" };
-      lastRings.set(camera, report);
-    }
-    if (active?.camera === camera) {
-      if (report) {
-        active.test = false;
-        active.ringReport = report;
+  const cards = new Set();
+  const pending = new Map();
+
+  // Use a card where visible. Otherwise insert an in-flow row in the current
+  // Lovelace view. Never navigate, create a dialog or steal keyboard focus.
+  function callSlot(camera) {
+    const matches = [...cards].filter(card => card.camera === camera && card.isConnected);
+    const visible = matches.find(card => {
+      const rect = card.getBoundingClientRect();
+      return rect.width && rect.top >= 0 && rect.top < innerHeight - 56;
+    });
+    if (visible) return visible.$("inline");
+    const roots = [root().shadowRoot];
+    let container;
+    for (const parent of roots) {
+      container = parent.querySelector("hui-view-container#view, hui-root #view");
+      if (container) break;
+      for (const host of parent.querySelectorAll("home-assistant-main,ha-panel-lovelace,partial-panel-resolver,hui-root,ha-app-layout,ha-drawer")) {
+        if (host.shadowRoot) roots.push(host.shadowRoot);
       }
-      active.schedule(automatic && !!active.deadline);
-      return;
     }
-    active?.dismiss();
-    active = document.createElement("tuya-intercom-view");
-    root().shadowRoot.append(active);
-    active.ringReport = report;
-    active.open(camera, automatic, test);
+    if (!container && matches.length) return matches[0].$("inline");
+    const slot = document.createElement("div");
+    slot.kind = "dashboard";
+    slot.style.cssText = "display:block;width:min(720px,96%);margin:10px auto;position:sticky;top:calc(var(--header-height,56px) + 8px);z-index:3";
+    (container || roots[0]).prepend(slot);
+    return slot;
   }
 
+  function clearCall(camera, result, keepSlot = false) {
+    const entry = pending.get(camera);
+    if (!entry) return;
+    pending.delete(camera);
+    clearTimeout(entry.timer);
+    entry.banner.remove();
+    if (entry.report) entry.report.result = result;
+    if (entry.slot.kind === "dashboard") {
+      if (!keepSlot) entry.slot.remove();
+      else Object.assign(entry.slot.style, {position:"relative",top:"auto"});
+    }
+    entry.slot.refresh?.();
+  }
+
+  function openInline(camera, slot, listen, report) {
+    if (!slot.isConnected || !current()?.states?.[camera] || !camera.startsWith("camera.") || !dashboard(current())) return;
+    clearCall(camera, "Opened", pending.get(camera)?.slot === slot);
+    if (active?.camera === camera && active.parentNode === slot) return;
+    active?.dismiss();
+    active = document.createElement("tuya-intercom-view");
+    active.hostSlot = slot;
+    active.ringReport = report;
+    slot.append(active);
+    active.open(camera, listen);
+  }
+
+  function announce(camera, sensor, testSlot = null) {
+    if (!current()?.states?.[camera] || !camera.startsWith("camera.")) return;
+    const report = testSlot ? null : {time:new Date().toLocaleTimeString(), result:"Incoming call"};
+    if (report) lastRings.set(camera, report);
+    if (active?.camera === camera) {
+      active.ringReport = report;
+      active.tick();
+      active.hostSlot.refresh?.();
+      return;
+    }
+    const old = pending.get(camera);
+    if (old && testSlot && old.report) return;
+    const slot = testSlot || (old?.slot.isConnected && old.slot) || callSlot(camera);
+    if (old) clearCall(camera, "Rang again", slot === old.slot);
+    const banner = document.createElement("tuya-intercom-incoming");
+    const shadow = banner.attachShadow({mode:"open"});
+    shadow.innerHTML = `
+      <style>
+        :host{display:block;font:500 14px/1.3 var(--ha-font-family-body,system-ui)}
+        .call{display:flex;align-items:center;gap:4px;background:linear-gradient(110deg,#072b31,#0d3844);
+          color:white;padding:9px 10px;border:2px solid #6ff4c7;border-radius:16px}
+        button{font:inherit;border:0;background:transparent;color:inherit;min-height:44px;cursor:pointer;border-radius:12px}
+        button:focus-visible{outline:2px solid white}
+        .answer{display:flex;flex:1;min-width:0;align-items:center;text-align:left;gap:14px;padding:7px}
+        .icon{flex:none;display:grid;place-items:center;background:#76f6c4;color:#073b34;border-radius:50%;width:48px;height:48px}
+        svg{width:24px;height:24px;fill:currentColor}
+        b,small{display:block;overflow-wrap:anywhere} b{font-size:18px;letter-spacing:-.3px}
+        small{color:#c6eee6;margin-top:3px;font-size:13px}
+        .dismiss{width:44px;background:#ffffff12;font-size:24px}
+        @media(prefers-reduced-motion:no-preference){
+          .call{animation:glow 1.4s ease-in-out infinite}
+          .icon{animation:pulse 1.4s ease-out infinite}
+          svg{animation:ring 1.4s ease-in-out infinite}
+          @keyframes glow{50%{border-color:#318981;box-shadow:inset 0 0 32px #3bf9ba2b}}
+          @keyframes pulse{0%{box-shadow:0 0 0 0 #5ef7bd99}85%,100%{box-shadow:0 0 0 11px #5ef7bd00}}
+          @keyframes ring{0%,35%,100%{transform:rotate(0)}9%,25%{transform:rotate(13deg)}17%{transform:rotate(-15deg)}}
+        }
+      </style>
+      <div class="call" role="group" aria-label="Doorbell">
+        <button class="answer"><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.23 12 12 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 12 12 0 0 0 .57 3.6 1 1 0 0 1-.24 1.02Z"/></svg></span>
+        <span role="status"><b></b><small></small></span></button>
+        <button class="dismiss" aria-label="Dismiss incoming call on this screen">×</button>
+      </div>`;
+    shadow.querySelector("b").textContent = testSlot ? "Incoming call · Test" : "Incoming call";
+    shadow.querySelector("small").textContent = (current().states[camera].attributes.friendly_name || camera) + " · Tap to view and listen";
+    shadow.querySelector(".answer").onclick = () => openInline(camera, slot, true, report);
+    shadow.querySelector(".dismiss").onclick = () => clearCall(camera, "Dismissed");
+    const timer = setTimeout(() => clearCall(camera, "Missed call"), 30000);
+    pending.set(camera, {slot,banner,timer,report,sensor});
+    slot.append(banner);
+    slot.refresh?.();
+  }
   function sync() {
     const hass = current();
+    if (broadcast && (connection !== hass?.connection || !dashboard(hass) || hass.connection?.connected === false))
+      broadcast.abort();
+    for (const [camera, call] of pending) {
+      if (connection !== hass?.connection || hass?.connection?.connected === false ||
+          !hass?.states?.[camera] || (call.sensor && !hass.states[call.sensor]) ||
+          !dashboard(hass) || !call.banner.isConnected) clearCall(camera, "Missed call");
+    }
     if (active && (connection !== hass?.connection || !hass?.states?.[active.camera] ||
         !dashboard(hass) || hass.connection?.connected === false)) active.dismiss();
     active?.tick();
@@ -629,7 +819,10 @@
       if (latest?.connection !== owner || !dashboard(latest) || !latest.states?.[camera]) return;
       if (detection !== undefined) {
         for (const badge of captions) badge.update(camera, detection);
-      } else if (latest.states?.[sensor]) show(camera, true);
+      } else if (latest.states?.[sensor]) {
+        broadcast?.abort();
+        announce(camera, sensor);
+      }
     }, { type: "tuya_intercom/subscribe", audio: true }).then(remove => {
       if (owner === connection) unsubscribe = remove;
       else remove();
@@ -637,9 +830,17 @@
       setTimeout(() => { if (connection === owner) connection = undefined; }, 30000);
     });
   }
-  window.addEventListener("pagehide", () => active?.dismiss());
+  window.addEventListener("pagehide", () => {
+    broadcast?.abort();
+    active?.dismiss();
+    for (const camera of pending.keys()) clearCall(camera, "Missed call");
+  });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) active?.stop();
+    if (document.hidden) broadcast?.abort();
+    if (document.hidden && active) {
+      active.sound(true);
+      active.stop();
+    }
     sync();
   });
   setInterval(sync, 1000);
@@ -667,6 +868,7 @@
     }
     setConfig(config) {
       if (!config.entity?.startsWith("camera.")) throw Error("Choose a camera entity.");
+      this.cast?.abort();
       this.camera = config.entity;
       this.pendingAction = this.pendingSetting = null;
       this.data = null;
@@ -676,10 +878,13 @@
         <style>
           ${captionStyle}
           tuya-sound-caption{width:fit-content;margin:12px auto 0}
+          :host{display:block}
           ha-card{display:block;overflow:hidden;color:var(--primary-text-color);font-size:14px;
             --line:var(--divider-color,#808c9633);--soft:var(--secondary-text-color,#71818f)}
           .hero{background:radial-gradient(ellipse at top right,#154962,transparent 78%),#0a1d30;
             color:white;padding:18px 18px 16px}
+          #inline:not(:empty) + .hero{display:none}
+          #inline:empty{display:none}
           .identity,.actions,.row,.bar,.pair{display:flex;align-items:center;gap:10px}
           .identity img{width:54px;height:54px;object-fit:contain}
           .identity div{flex:1;min-width:0}
@@ -746,6 +951,7 @@
           [hidden]{display:none!important}
         </style>
         <ha-card>
+          <div id="inline"></div>
           <div class="hero">
             <div class="identity">
               <img src="/tuya_intercom/icon.png" alt="">
@@ -753,7 +959,7 @@
             </div>
             <div class="actions">
               <button id="live"><ha-icon icon="mdi:video-outline"></ha-icon>Live view</button>
-              <button id="test" title="Open a muted 30-second test on this screen only"><ha-icon icon="mdi:bell-outline"></ha-icon>Test popup</button>
+              <button id="test" title="Show a test call on this screen only"><ha-icon icon="mdi:bell-outline"></ha-icon>Test call</button>
             </div>
             <tuya-sound-caption id="caption"></tuya-sound-caption>
           </div>
@@ -779,6 +985,7 @@
             <section>
               <div class="row" hidden><span>Save motion photos</span><button hidden role="switch" aria-label="Save motion photos" id="capture"></button></div>
               <p id="photosInfo" role="status"></p>
+              <p id="motionReport" hidden></p>
               <div id="empty" class="empty" hidden><ha-icon icon="mdi:image-outline"></ha-icon>No photos saved yet</div>
               <img id="photo" alt="Doorbell snapshot" hidden>
               <div class="pair" id="browse" hidden><button id="older">Older</button><small id="taken"></small><button id="newer">Newer</button></div>
@@ -791,7 +998,8 @@
             <section>
               <p id="speakerInfo"></p>
               <section id="player" hidden>
-                <button id="chime">Test chime</button><button id="halt">Stop</button>
+                <button id="chime">Test chime</button><button id="castChime" hidden>WebRTC chime</button><button id="halt">Stop</button>
+                <p id="chimeState" role="status"></p>
                 <label>Volume<input id="level" type="range" min="0" max="100" value="40"></label>
                 <select id="voice" aria-label="Text to speech provider"></select>
                 <input id="announceText" maxlength="200" placeholder="Announcement" aria-label="Announcement">
@@ -806,6 +1014,11 @@
               <p id="answerInfo" role="status"></p>
               <label>Local voice pipeline<select id="pipeline"></select></label>
               <button id="voiceTest">Test voice at door</button>
+              <div class="bar split">WebRTC announcement</div>
+              <p>Send the selected voice through the Talk connection without opening your microphone. Leave blank for a short voice test.</p>
+              <input id="castText" maxlength="180" aria-label="WebRTC announcement" placeholder="Optional message">
+              <button id="cast">Speak via WebRTC</button>
+              <p id="castState" role="status"></p>
               <label>Public delivery instructions (optional)
                 <input id="delivery" maxlength="160" placeholder="Leave blank to offer voicemail">
               </label>
@@ -837,8 +1050,9 @@
           <small role="alert" id="error"></small>
         </ha-card>`;
       const el = this.$;
-      el("test").onclick = () => show(this.camera, true, true);
-      el("live").onclick = () => show(this.camera, false);
+      el("inline").refresh = () => this.refresh();
+      el("test").onclick = () => announce(this.camera, null, el("inline"));
+      el("live").onclick = () => openInline(this.camera, el("inline"), false);
       el("photos").ontoggle = () => this.photo();
       el("older").onclick = () => this.photo(1);
       el("newer").onclick = () => this.photo(-1);
@@ -854,6 +1068,10 @@
         if (window.confirm("Play a short voice test at the door using the current speaker volume?")) {
           this.fetch("test_voice", {pipeline:el("pipeline").value});
         }
+      };
+      el("cast").onclick = () => {
+        if (this.cast) return this.cast.abort();
+        if (window.confirm("Send this voice message or test to the doorbell at the current speaker volume?")) this.speak();
       };
       el("mailList").onchange = () => this.dropAudio();
       el("answering").ontoggle = () => { if (!el("answering").open) this.dropAudio(); };
@@ -876,7 +1094,11 @@
         media_content_type: "music", media_content_id: "tuya-intercom://speaker-test"
       });
       el("level").onchange = e => this.service("media_player", "volume_set", { volume_level: +e.target.value / 100 });
-      el("halt").onclick = () => this.service("media_player", "media_stop");
+      el("castChime").onclick = () => {
+        if (this.cast) return this.cast.abort();
+        if (window.confirm("Play one short chime through WebRTC at the current door speaker volume?")) this.speak(true);
+      };
+      el("halt").onclick = () => this.cast ? this.cast.abort() : this.service("media_player", "media_stop");
       el("announce").onclick = () => {
         const message = el("announceText").value.trim();
         if (message && el("voice").value)
@@ -886,10 +1108,13 @@
       if (this.isConnected) this.fetch();
     }
     connectedCallback() {
+      cards.add(this);
       this.fetch();
       this.timer = setInterval(() => { if (!document.hidden) { this.refresh(); this.fetch(); } }, 8000);
     }
     disconnectedCallback() {
+      cards.delete(this);
+      this.cast?.abort();
       clearInterval(this.timer);
       this.dropAudio();
       this.version++;
@@ -1011,6 +1236,71 @@
         }
       }
     }
+    async speak(chime = false) {
+      const el = this.$, camera = this.camera, owner = current()?.connection;
+      const pipeline = el("pipeline").value;
+      const status = el(chime ? "chimeState" : "castState");
+      if ((!chime && !pipeline) || document.hidden || broadcast || active?.call) {
+        status.textContent = "Finish any active call first.";
+        return;
+      }
+      const session = broadcast = this.cast = new AbortController();
+      const signal = session.signal;
+      let context, source, destination, renew, finish, reserved = false;
+      const complete = message => {
+        if (signal.aborted) return;
+        session.result = message;
+        session.abort();
+      };
+      const fail = () => complete("WebRTC speech failed. Check the local voice, stream and speaker.");
+      const timeout = setTimeout(fail, 90000);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timeout);
+        clearInterval(renew);
+        clearTimeout(finish);
+        destination?.stream.getTracks().forEach(track => track.stop());
+        source?.disconnect();
+        context?.close().catch(() => {});
+        if (reserved && current()?.connection === owner) command(camera, "end_cast").catch(() => {});
+        this.cast = broadcast = null;
+        el("cast").textContent = "Speak via WebRTC";
+        el("castChime").textContent = "WebRTC chime";
+        status.textContent = session.result || "Stopped";
+      }, {once:true});
+      el("cast").textContent = "Stop sending";
+      el("castChime").textContent = "Stop sending";
+      status.textContent = chime ? "Preparing chime…" : "Preparing voice…";
+      try {
+        context = new AudioContext();
+        await context.resume();
+        if (signal.aborted) return;
+        const route = await routeFor(camera);
+        if (!route.allowed || !route.stream || signal.aborted) return fail();
+        const clip = await command(camera, "browser_voice", chime ? {chime:true} : {pipeline, message:el("castText").value.trim()});
+        if (signal.aborted) return;
+        const audio = await context.decodeAudioData(Uint8Array.from(atob(clip.wav), c => c.charCodeAt(0)).buffer);
+        if (signal.aborted) return;
+        const latest = await routeFor(camera);
+        if (signal.aborted || !latest.allowed || latest.stream !== route.stream || owner !== current()?.connection) return fail();
+        reserved = true;
+        await command(camera, "cast");
+        if (signal.aborted) return;
+        renew = setInterval(() => command(camera, "cast").catch(fail), 2000);
+        destination = context.createMediaStreamDestination();
+        source = context.createBufferSource();
+        source.buffer = audio;
+        source.connect(destination);
+        status.textContent = "Connecting to the door…";
+        await bridge(current(), latest.stream, signal, () => {
+          if (signal.aborted || document.hidden || !this.isConnected || context.state !== "running") return fail();
+          source.onended = () => {
+            if (!signal.aborted) finish = setTimeout(() => complete("Sent via WebRTC. Check sound at the door."), 4000);
+          };
+          status.textContent = chime ? "Sending chime over WebRTC…" : "Sending voice over WebRTC…";
+          source.start(context.currentTime + 1);
+        }, fail, {stream:destination.stream});
+      } catch { fail(); }
+    }
     dropAudio() {
       const audio = this.$("mailAudio");
       this.mailToken = null;
@@ -1040,6 +1330,7 @@
       const el = this.$, service = data?.admin && data.answer;
       el("answering").hidden = !service;
       if (!service) {
+        this.cast?.abort();
         this.dropAudio();
         el("delivery").value = "";
         el("pipeline").replaceChildren();
@@ -1068,6 +1359,7 @@
         enabled ? status : "Check the doorbell speaker before enabling automatic replies.";
       el("answerSave").textContent = enabled ? "Save changes" : "Enable";
       el("voiceTest").disabled = el("answerSave").disabled = !available;
+      el("cast").disabled = !this.cast && (!available || !window.AudioContext);
       el("answerOff").hidden = !enabled;
       el("mailCount").textContent = messages.length + " of 10";
       el("mailbox").hidden = !messages.length;
@@ -1116,7 +1408,7 @@
         this.answering(data);
         if (action === "test_voice") {
           el("answerError").textContent = "";
-          el("answerInfo").textContent = "Voice test sent. Confirm it was audible outside.";
+          el("answerInfo").textContent = "Bridge fetched the test. If it was silent, try Speak via WebRTC.";
         }
         if (action === "answer" || action === "delete_mail") el("answerError").textContent = "";
         if (action !== "status") el("error").textContent = "";
@@ -1125,7 +1417,11 @@
         else if (last) el("caption").update(this.camera, last);
         el("storage").textContent = "SD · " + storage.state +
           (storage.recording == null ? "" : storage.recording ? " · Recording enabled" : " · Recording off");
-        el("count").textContent = images.length + " saved";
+        el("count").textContent = images.length + " saved" + (data.motion ? (data.saving ? " · Auto on" : " · Auto off") : "");
+        el("motionReport").hidden = !data.motion;
+        el("motionReport").textContent = data.last_motion
+          ? "Last motion report · " + new Date(data.last_motion * 1000).toLocaleString()
+          : "No motion report received this session";
         el("empty").hidden = !!images.length;
         el("browse").hidden = !images.length;
         el("capture").parentElement.hidden = !data.admin || (!data.motion && !data.saving);
@@ -1140,8 +1436,15 @@
         el("sentinel").textContent = data.sentinel;
         const retrying = data.sentinel?.includes("retrying");
         el("audioInfo").hidden = !retrying;
+        const hint = {
+          empty: "go2rtc found the microphone but received no audio packets. Check outdoor sound in Tuya Smart.",
+          missing: "go2rtc has no incoming microphone track. Check the doorbell stream.",
+          packets: "go2rtc received audio packets but Sentinel could not process the feed. Check the audio codec and FFmpeg.",
+          unmatched: "No verified go2rtc source. Check the device match in Live view.",
+          rejected: "go2rtc declined the audio stream. Check the source and audio codec."
+        }[data.audio_hint];
         el("audioInfo").textContent = retrying ?
-          "No usable camera audio. Try Listen in Live view and check the go2rtc audio track. Retrying in 30 seconds." : "";
+          (hint || "No usable camera audio. Try Listen in Live view and check the go2rtc audio track.") + " Retrying in 30 seconds." : "";
         el("detection").textContent = last ? last.sound.replaceAll("_", " ") + " · " +
           Math.round(last.confidence*100) + "% · " + new Date(last.time*1000).toLocaleString() : "No detections this session";
         el("monitorSettings").hidden = !data.admin;
@@ -1165,6 +1468,7 @@
         el("speakerInfo").textContent = ready ? "Plays at the door. Test at low volume." :
           "Needs a matched two-way Tuya stream in go2rtc.";
         el("player").hidden = !ready;
+        el("castChime").hidden = !data.admin || !window.AudioContext;
         if (ready) {
           if (this.shadowRoot.activeElement !== el("level")) el("level").value = player.attributes.volume_level * 100;
           const voices = Object.keys(this._hass.states).filter(id => id.startsWith("tts."));
@@ -1182,7 +1486,7 @@
           this.data = null;
           this.answering(null);
           for (const id of ["player","monitorSettings","browse","photo","usage"]) el(id).hidden = true;
-          for (const id of ["motionState","motionTip","recordTip","space","photosInfo","count","speaker","sentinel","detection"]) el(id).textContent = "";
+          for (const id of ["motionState","motionTip","recordTip","space","photosInfo","motionReport","count","speaker","sentinel","detection"]) el(id).textContent = "";
           for (const input of this.shadowRoot.querySelectorAll("#record .row, #photos .row")) input.hidden = true;
           el("snapshot").hidden = el("clear").hidden = true;
         } else if (action === "test_voice") {

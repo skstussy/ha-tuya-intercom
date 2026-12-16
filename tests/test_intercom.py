@@ -95,6 +95,16 @@ def response(result=None, **kwargs):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_sentinel_distinguishes_advertised_audio_from_packets(self):
+        receivers = [{"codec": {"codec_type": "video"}, "packets": 500}]
+        stream = {"producers": [{"format_name": "tuya/webrtc", "receivers": receivers}]}
+        self.assertEqual(monitor.audio_hint(stream), "missing")
+        receivers.append({"codec": {"codec_type": "audio", "codec_name": "pcm_mulaw"}})
+        self.assertEqual(monitor.audio_hint(stream), "empty")
+        receivers[-1]["packets"] = 12
+        self.assertEqual(monitor.audio_hint(stream), "packets")
+        self.assertIsNone(monitor.audio_hint(None))
+
     def setUp(self):
         self.source = {"url": "tuya://example.invalid?resolution=hd&device_id=unit123"}
         self.stream = {"producers": [self.source]}

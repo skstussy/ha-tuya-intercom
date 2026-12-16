@@ -7,11 +7,11 @@ type: custom:tuya-intercom-card
 entity: camera.front_door
 ```
 
-**Live view** opens on this screen. Tap **Listen** for incoming audio and **Talk** for a compatible speaker connection. The linked event and camera must belong to the same device. See [live view and two-way talk](live-view.md) for stream discovery.
+Tap **Incoming call** to open the video here with sound on. On-demand **Live view** starts muted. Tap **Listen** for incoming audio and **Talk** for a compatible speaker connection. The linked event and camera must belong to the same device. See [live view and two-way talk](live-view.md) for stream discovery.
 
 ## Mobile app
 
-A connected dashboard can display the same popup in the Home Assistant companion app. A sleeping or backgrounded phone may suspend the connection. Use a separate [mobile notification](https://companion.home-assistant.io/docs/notifications/notifications-basic/) to reach a locked phone. This example sends text only. Replace the sensor, phone action and dashboard path. Tapping it takes you to the dashboard where you can open **Live view**.
+A connected dashboard can display the same incoming call alert in the Home Assistant companion app. A sleeping or backgrounded phone may suspend the connection. Use a separate [mobile notification](https://companion.home-assistant.io/docs/notifications/notifications-basic/) to reach a locked phone. This example sends text only. Replace the sensor, phone action and dashboard path. Tapping it takes you to the dashboard where you can open **Live view**.
 
 ```yaml
 alias: Doorbell alert on my phone
@@ -41,6 +41,8 @@ Open **Recording & motion**. The card finds the built-in Tuya switches and selec
 
 Tuya’s [SD playback interface](https://developer.tuya.com/en/docs/app-development/playback?id=Kceuhbunk1r9z) belongs to its camera SDK. The linked HA integration exposes no SD file list. Use Tuya Smart to view existing recordings.
 
+The **Motion gallery** heading shows whether automatic saving is on. **Last motion report** shows the latest fresh Tuya motion event seen during this session, even if saving was off or the photo failed. A ring uses a separate event.
+
 In **Motion gallery**, an administrator can use **Take photo** to save one image without enabling automatic capture. Turn on **Save motion photos** to save a new image for each fresh Tuya `movement_detect_pic` report. The integration tries a JPEG from the matched go2rtc stream first, then the HA camera. Capture is limited to one attempt per ten seconds. An image may arrive after the visitor has moved away. This works independently of the SD card. The gallery starts empty and cannot import earlier events.
 
 - **Older** and **Newer** browse the latest 20 JPEGs, up to 512 KiB each. The timestamp is the time HA acquired the image.
@@ -54,6 +56,8 @@ In **Motion gallery**, an administrator can use **Take photo** to save one image
 1. Start with low volume. **Test chime** sends a short sound to the physical doorbell. Have someone confirm they heard it.
 2. To speak text, choose a TTS provider, type a message and select **Announce**. Use a local provider for local speech generation.
 3. **Stop** interrupts playback. A live talk session takes priority. The player handles one clip at a time and rejects additional playback while busy.
+
+If Talk is audible but the chime is silent, an administrator can try **WebRTC chime** while the dashboard stays open. It sends generated audio through the matched Talk connection without using the microphone. Compare both sounds at the door before enabling automatic announcements.
 
 Automations can also send local WAV, MP3, OGG or FLAC audio from My media. Input files are limited to 8 MiB and 45 seconds. A short-lived, signed link lets the configured go2rtc server read the converted clip. Arbitrary remote media URLs are rejected. Review media player permissions before enabling automations.
 
@@ -78,7 +82,7 @@ Audio Sentinel uses the same local YAMNet classifier as [HA Hikvision Bridge](ht
 
 An administrator selects sounds and a minimum score, then chooses **Start monitoring**. The default selection includes 30 of 60 sounds. **Apply** updates a running monitor. **Stop monitoring** releases the stream. Monitoring uses the camera microphone independently of browser listening and continues when dashboards close. It starts off after a restart or integration reload. Only monitor where permitted. Continuous use can affect battery life, bandwidth, CPU and other viewers.
 
-The card and open video show the strongest new detection and its confidence for eight seconds. Captions require read access to the linked event and camera. They cannot open a popup. Stopping monitoring clears the caption and last detection. The event `tuya_intercom_sound` includes `camera`, `sound`, `confidence` and a Unix timestamp in `time`. Each matching label can raise a separate event, limited to one per 15 seconds per label. Speech detection is suppressed during intercom talk and announcements to reduce feedback. Verify detections before using them in automations.
+The card and open video show the strongest new detection and its confidence for eight seconds. Captions require read access to the linked event and camera. They never start a call. Stopping monitoring clears the caption and last detection. The event `tuya_intercom_sound` includes `camera`, `sound`, `confidence` and a Unix timestamp in `time`. Each matching label can raise a separate event, limited to one per 15 seconds per label. Speech detection is suppressed during intercom talk and announcements to reduce feedback. Verify detections before using them in automations.
 
 ```yaml
 alias: Front door knock

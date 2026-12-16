@@ -15,6 +15,30 @@ from .const import DOMAIN
 from .popup import SOUND_SIGNAL, bridge_server, discover
 
 
+def audio_hint(stream):
+    """Report only aggregate receiver health. Never send source data to the UI."""
+    producers = stream.get("producers") if isinstance(stream, dict) else None
+    if not isinstance(producers, list) or len(producers) != 1:
+        return None
+    producer = producers[0]
+    if not isinstance(producer, dict) or producer.get("format_name") != "tuya/webrtc":
+        return None
+    receivers = producer.get("receivers")
+    if not isinstance(receivers, list):
+        return None
+    hint = "missing" if receivers else None
+    for receiver in receivers:
+        if not isinstance(receiver, dict):
+            continue
+        codec = receiver.get("codec")
+        if not isinstance(codec, dict) or codec.get("codec_type") != "audio":
+            continue
+        if receiver.get("packets") or receiver.get("bytes"):
+            return "packets"
+        hint = "empty"
+    return hint
+
+
 async def feed_audio(content, writer):
     """Stream the verified response with backpressure and no disk cache."""
     try:
@@ -30,7 +54,18 @@ async def pcm_reader(content=None, url=None):
     """Decode one live source as 16 kHz mono PCM in memory."""
     bridge = content is not None
     source = (
-        ("-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0")
+        (
+            "-protocol_whitelist",
+            "pipe",
+            "-analyzeduration",
+            "500000",
+            "-probesize",
+            "32768",
+            "-f",
+            "mov",
+            "-i",
+            "pipe:0",
+        )
         if bridge
         else ("-rtsp_transport", "tcp", "-i", url)
     )
@@ -71,6 +106,7 @@ class Sentinel:
         self.door = door
         self.task = None
         self.status = "Off"
+        self.hint = None
         self.last = None
         self.sounds = list(DEFAULT_SOUNDS)
         self.threshold = 0.4
@@ -84,6 +120,7 @@ class Sentinel:
             self.task = None
         if not enabled:
             self.status = "Off"
+            self.hint = None
             if self.last:
                 self.publish(self.last["camera"], None)
                 self.last = None
@@ -109,6 +146,29 @@ class Sentinel:
         except (ValueError, ImportError, OSError):
             self.status = "Model unavailable"
 
+    async def probe(self, server, alias):
+        """Check live counters before the audio-only HTTP request times out."""
+        await asyncio.sleep(9)
+        if self.status != "Connecting · go2rtc" or server != bridge_server(
+            self.door.hass
+        ):
+            return
+        try:
+            async with async_get_clientsession(self.door.hass).get(
+                urljoin(server, "api/streams"),
+                allow_redirects=False,
+                timeout=ClientTimeout(total=3),
+            ) as response:
+                if response.status == 200:
+                    streams = await response.json(content_type=None)
+                    if (
+                        isinstance(streams, dict)
+                        and self.status == "Connecting · go2rtc"
+                    ):
+                        self.hint = audio_hint(streams.get(alias))
+        except Exception:  # noqa: BLE001 - diagnostics must never interrupt playback
+            return
+
     async def listen(self, model):
         hass = self.door.hass
         entity = self.door.camera
@@ -116,9 +176,13 @@ class Sentinel:
             raise ValueError
         server = bridge_server(hass)
         device_id = self.door.device_id
+        self.hint = None
         if server and device_id:
+            probe = None
             try:
                 alias, _ = await discover(hass, device_id)
+                if not alias:
+                    self.hint = "unmatched"
                 if (
                     alias
                     and server == bridge_server(hass)
@@ -126,6 +190,7 @@ class Sentinel:
                     and entity == self.door.camera
                 ):
                     self.status = "Connecting · go2rtc"
+                    probe = asyncio.create_task(self.probe(server, alias))
                     async with async_get_clientsession(hass).get(
                         urljoin(server, "api/stream.mp4"),
                         params={
@@ -138,8 +203,13 @@ class Sentinel:
                         if response.status == 200:
                             await self.decode(model, entity, content=response.content)
                             return
+                        self.hint = "rejected"
             except Exception:  # noqa: BLE001 - never expose stream or connection details
                 self.status = "Trying Tuya camera"
+            finally:
+                if probe:
+                    probe.cancel()
+                    await asyncio.gather(probe, return_exceptions=True)
         if entity != self.door.camera or device_id != self.door.device_id:
             raise ValueError
         async with asyncio.timeout(18):
@@ -160,6 +230,7 @@ class Sentinel:
                 )
                 if self.door.camera != entity:
                     break
+                self.hint = None
                 self.status = (
                     "Listening · go2rtc" if content is not None else "Listening · Tuya"
                 )
