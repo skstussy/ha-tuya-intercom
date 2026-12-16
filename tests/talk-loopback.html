@@ -20,6 +20,7 @@ const hass = root.hass = {
     if (msg.type === "auth/sign_path") return {path:msg.path};
     if (msg.type === "tuya_intercom/talk_route") return {allowed:true,stream:"front"};
     commands.push(msg.action);
+    if (msg.action === "keep_audio") return msg.subscription === 91 && holdingMic;
     if (msg.action === "bridge_status") {
       if (closingPolls>0) {
         closingPolls--;
@@ -259,13 +260,15 @@ async function waitFor(test, stage) {
   if (!view.outside.hidden || view.outputNode || !mic.enabled) throw Error("mute output only");
   // The doorbell can supply video without any WebRTC audio packets. Simulate
   // the linked HA return path with 16 kHz PCM while the original mic still sends.
-  let subscribed = 0, released = 0;
+  let subscribed = 0, released = 0, endListening;
   const pcm = new Int16Array(1280);
   for (let i=0;i<pcm.length;i++) pcm[i]=Math.round(9000*Math.sin(2*Math.PI*1250*i/16000));
   const chunk = btoa(String.fromCharCode(...new Uint8Array(pcm.buffer)));
   hass.connection.subscribeMessage = async (receive, msg)=>{
-    if (!msg.direct || msg.camera!==camera) throw Error("wrong direct audio subscription");
+    if (!msg.direct || !msg.renewable || msg.camera!==camera) throw Error("wrong direct audio subscription");
     subscribed++;
+    endListening = () => receive({state:"ended"});
+    receive({state:"listening_session",subscription:91});
     const pump = setInterval(()=>receive({source:"direct",pcm:chunk}),80);
     return async()=>{clearInterval(pump);released++;};
   };
@@ -280,9 +283,19 @@ async function waitFor(test, stage) {
     "direct PCM and ongoing Talk");
   if (subscribed!==1 || !player.muted || !mic.enabled || offers!==1 ||
       view.alternate.gain.gain.value.toFixed(2)!=="0.33") throw Error("automatic direct audio handoff");
+  view.expires=Date.now()+11000;
+  view.tick();
+  const beforeKeep=audibleFrames, keptMic=mic;
+  view.keep.click();
+  await waitFor(()=>commands.includes("keep_audio") && audibleFrames>beforeKeep+15,"Keep open with Talk");
+  if (view.expires<Date.now()+110000 || view.audioNotice.hidden===false || !view.alternate?.direct ||
+      subscribed!==1 || mic!==keptMic || released || !view.call?.live) throw Error("Keep open changed audio");
   blocked();
   if(!view.call?.live || !mic.enabled || offers!==1 || released) throw Error("manual speech stopped Talk");
   await waitFor(()=>view.talkPath.textContent.includes("go2rtc sent"), "outbound bridge status");
+  endListening();
+  if (!view.call?.live || !mic.enabled || view.audioNotice.hidden ||
+      !view.audioNotice.textContent.includes("microphone is still on")) throw Error("missing one-way warning");
   const oldMic = mic, wasSent = audibleFrames;
   closingPolls=2;
   view.reconnectTalk.click();

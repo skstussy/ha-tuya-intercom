@@ -108,6 +108,10 @@ Switch between Talk and WebRTC announcements on the same video connection. Wait 
 
 Keep manual speaker tests separate from Live view. Check go2rtc audio packets during Talk and allow a fresh microphone connection on demand. Automatic answering continues to run in Home Assistant after an unanswered ring.
 
+## 0.6.4
+
+Keep open extends the current incoming audio session with the video. The card warns if incoming audio expires while the microphone remains on. A Home Assistant test checks renewal, ownership, permission changes, cancellation and idle expiry.
+
 ### Test coverage
 
 | Check | Evidence |

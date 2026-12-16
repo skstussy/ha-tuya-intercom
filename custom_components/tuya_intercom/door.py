@@ -34,6 +34,7 @@ from .sd_access import failure_code
 from .storage import card_status, control_entities, motion_update
 
 MAX_JPEG = 512 * 1024
+AUDIO_IDLE_SECONDS = 120
 
 
 async def stream_snapshot(hass, device_id):
@@ -82,6 +83,7 @@ class Door:
         self.next_capture = 0
         self.capture_task = None
         self.audio_task = None
+        self.renew_audio = None
         self.direct_audio = False
         self.next_audio = 0
         self.listener = None
@@ -331,7 +333,12 @@ class Door:
 
 @callback
 @websocket_api.websocket_command(
-    {"type": "tuya_intercom/listen", "camera": str, vol.Optional("direct"): bool}
+    {
+        "type": "tuya_intercom/listen",
+        "camera": str,
+        vol.Optional("direct"): bool,
+        vol.Optional("renewable"): bool,
+    }
 )
 def listen(hass, connection, msg):
     """One explicit audio test per door. Check the link and both read grants throughout."""
@@ -377,7 +384,7 @@ def listen(hass, connection, msg):
 
     def allowed():
         return (
-            key in connection.subscriptions
+            connection.subscriptions.get(key) is cancel
             and permitted()
             and doors.get(door.entry.entry_id) is door
             and door.camera == entity
@@ -393,8 +400,27 @@ def listen(hass, connection, msg):
         connection.send_message(websocket_api.event_message(key, data))
 
     async def run():
+        owner = asyncio.current_task()
+        loop = asyncio.get_running_loop()
+
+        def renew(client, subscription):
+            if (
+                client is not connection
+                or subscription != key
+                or owner is not door.audio_task
+                or owner.cancelling()
+                or timeout.expired()
+                or not allowed()
+            ):
+                return False
+            timeout.reschedule(loop.time() + AUDIO_IDLE_SECONDS)
+            return True
+
         try:
-            async with asyncio.timeout(120):
+            async with asyncio.timeout(AUDIO_IDLE_SECONDS) as timeout:
+                if msg.get("renewable"):
+                    door.renew_audio = renew
+                    send({"state": "listening_session", "subscription": key})
                 if direct:
                     await direct_audio.relay(hass, data, device_id, allowed, send)
                 else:
@@ -403,6 +429,8 @@ def listen(hass, connection, msg):
             if allowed():
                 send({"state": "ended"})
         finally:
+            if door.renew_audio is renew:
+                door.renew_audio = None
             if door.audio_task is asyncio.current_task():
                 door.audio_task = None
                 door.direct_audio = False
@@ -441,6 +469,7 @@ def listen(hass, connection, msg):
                 "clear",
                 "monitor",
                 "talk",
+                "keep_audio",
                 "pickup",
                 "call_check",
                 "check_pickup",
@@ -467,6 +496,7 @@ def listen(hass, connection, msg):
             ]
         ),
         vol.Optional("enabled"): bool,
+        vol.Optional("subscription"): vol.All(int, vol.Range(min=1)),
         vol.Optional("native"): bool,
         vol.Optional("target"): vol.All(str, vol.Length(max=200)),
         vol.Optional("path"): vol.All(str, vol.Length(max=180)),
@@ -513,6 +543,12 @@ async def door_command(hass, connection, msg):
         connection.send_error(msg["id"], "unavailable", "Linked camera unavailable")
         return
     action = msg.get("action", "status")
+    if action == "keep_audio":
+        renew = door.renew_audio
+        connection.send_result(
+            msg["id"], bool(renew and renew(connection, msg.get("subscription")))
+        )
+        return
 
     def can_test():
         device = door.device_id

@@ -1,15 +1,9 @@
-# Tuya Intercom 0.6.3
+# Tuya Intercom 0.6.4
 
-## Talk and automatic answering
+## Keep open now extends incoming audio
 
-Manual speaker tests, announcements and chimes are disabled while Live view is open on this dashboard. They can no longer stop your microphone. Close Live view to play a test. The voice volume stays at your saved level.
+Previously, Direct audio could stop at two minutes while video and the phone microphone stayed on. **Keep open** now extends the existing audio session alongside the video. It leaves the microphone and camera connections in place. The same applies to the optional Tuya audio stream.
 
-**Talk** takes the call. If the answering service is enabled and nobody picks up within 20 seconds, Home Assistant starts the voice assistant. Viewing or listening alone leaves the timer running.
+The player still closes after two minutes without interaction. Only activity in the live player resets the timers. If incoming audio expires while Talk is active, the card warns that your microphone is still on. **Stop talking** releases your microphone and **End call** closes the view.
 
-## If the outdoor speaker is silent
-
-Speak for several seconds. Administrators can see whether the go2rtc audio packet counter is increasing when the stream exposes it. Packets alone cannot confirm that sound played outside.
-
-On a compatible WebRTC preview, tap **Reconnect Talk** while speaking mode is active. This releases the old connection and briefly restarts video with the microphone attached from the start. Normal Talk still uses the existing video connection.
-
-Restart Home Assistant Core once after updating and refresh the dashboard on each device. [Live view guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.6.3/docs/live-view.md)
+Update the integration, restart Home Assistant Core once, and fully refresh the dashboard or reopen the phone app. Both the dashboard and backend need the update. [Live view guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.6.4/docs/live-view.md)

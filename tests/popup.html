@@ -571,11 +571,27 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(view().incomingAudio.textContent.includes("timed out · Reconnecting") && attempts===1, "stalled return path keeps one subscription");
   onAudio({source:"direct",pcm:"AEA="});
   check(view().incomingAudio.textContent.includes("Receiving sound") && view().alternate.gain.gain.value===.36, "recovered audio keeps volume");
+  const originalAudioWS = hass.callWS, renewals = [];
+  hass.callWS = async msg => {
+    if (msg.action!=="keep_audio") return originalAudioWS(msg);
+    renewals.push(msg.subscription);
+    return true;
+  };
+  onAudio({state:"listening_session",subscription:37});
+  const originalFeed = view().alternate;
+  view().expires = Date.now()+14000;
+  view().tick();
+  check(!view().idleWarning.hidden && renewals.length===0, "no automatic renewal");
+  view().keep.click();
+  await new Promise(resolve=>setTimeout(resolve,150));
+  check(renewals.join()==="37" && view().expires>Date.now()+110000 && view().alternate===originalFeed &&
+    attempts===1 && view().audioNotice.hidden, "Keep open renews the same Direct audio feed");
+  hass.callWS = originalAudioWS;
   volume(0);
   check(targetGain===0 && !view().call, "direct volume goes to zero without turning on mic");
   volume(100);
   onAudio({source:"direct",state:"ended"});
-  check(view().incomingAudio.textContent.includes("2-minute limit"),"expiry is distinct from failure");
+  check(view().incomingAudio.textContent.includes("expired"),"expiry is distinct from failure");
   view().lastPacket=Date.now()-7000;
   await view().checkAudio();
   check(attempts===1 && !view().alternate, "direct timeout never loops");

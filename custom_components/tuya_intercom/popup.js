@@ -462,6 +462,7 @@
       </footer>
       <div id="talkPath" role="status" style="padding:0 16px 10px;font-size:13px;color:#99e7f6" hidden></div>
       <div id="incomingAudio" role="status" style="padding:0 16px 10px;font-size:13px;color:#99e7f6" hidden></div>
+      <div id="audioNotice" role="status" style="padding:0 16px 10px;font-size:13px;color:#ffda94" hidden></div>
       <div id="idleWarning" hidden><span id="remaining"></span><button id="keep">Keep open</button></div>
     </section>`;
 
@@ -475,6 +476,7 @@
         this.addEventListener(event, () => {
           this.expires = Date.now() + idleLimit;
           this.idleWarning.hidden = true;
+          this.extendAudio();
         }, true);
       }
       this.addEventListener("keydown", e => { if (e.key === "Escape") this.dismiss(); });
@@ -889,10 +891,32 @@
       this.tuyaAudio.hidden = this.alternate ? !!direct : !this.route?.allowed || !this.audioIssue;
     }
 
+    extendAudio() {
+      const alt = this.alternate;
+      if (!alt?.subscription || document.hidden || !this.isConnected ||
+          alt.owner !== current()?.connection || this.path !== viewPath()) return;
+      // Coalesce pointerdown and click. Audio packets, Talk renewals and
+      // dashboard polls never extend the user's listening session.
+      if (alt.renewTimer) return;
+      alt.renewTimer = setTimeout(async () => {
+        alt.renewTimer = null;
+        const valid = () => this.alternate === alt && this.isConnected && !document.hidden &&
+          alt.owner === current()?.connection && this.path === viewPath();
+        if (!valid()) return;
+        let renewed = false;
+        try { renewed = await command(this.camera,"keep_audio",{subscription:alt.subscription}); } catch {}
+        if (!valid()) return;
+        this.audioNotice.hidden = renewed === true;
+        if (!renewed) this.audioNotice.textContent = "Video extended · Could not confirm incoming audio extension.";
+      }, 100);
+    }
+
     stopAudio() {
       const alt = this.alternate;
       this.alternate = null;
+      this.audioNotice.hidden = true;
       if (!alt) return;
+      clearTimeout(alt.renewTimer);
       clearTimeout(alt.timer);
       alt.unsubscribe?.().catch(() => {});
       for (const node of alt.nodes) {
@@ -920,7 +944,8 @@
       this.prepareOutput();
       const ctx = this.outputContext;
       if (!ctx) return this.audioMessage("Audio playback unavailable on this device.");
-      const alt = this.alternate = { direct, nodes:new Set(), errors:[], next:0 };
+      const alt = this.alternate = { direct, owner:current().connection, nodes:new Set(), errors:[], next:0 };
+      this.audioNotice.hidden = true;
       this.updateAudioButtons();
       const active = () => this.alternate === alt && this.isConnected && !document.hidden;
       const label = text => {
@@ -955,8 +980,13 @@
         try { alt.stopMeter = watchBands(ctx, alt.input, this.outsideMeter); }
         catch { /* Volume control still works without the meter. */ }
         this.applyVolume();
-        const unsubscribe = await current().connection.subscribeMessage(data => {
+        const unsubscribe = await alt.owner.subscribeMessage(data => {
           if (!active()) return;
+          if (data.state === "listening_session") {
+            if (Number.isSafeInteger(data.subscription) && data.subscription > 0)
+              alt.subscription = data.subscription;
+            return;
+          }
           const source = data.source?.toUpperCase();
           if (direct && !data.pcm && data.state !== "ended") {
             const failed = data.state === "failed";
@@ -979,7 +1009,14 @@
             label("Direct audio · " + (step || "Connecting…"));
             return;
           }
-          if (data.state === "ended") return finish(direct ? "Direct audio reached its 2-minute limit. Tap Direct audio to listen again." : "Tuya audio ended.");
+          if (data.state === "ended") {
+            finish(direct ? "Direct audio expired. Tap Direct audio to listen again." : "Tuya audio expired.");
+            if (this.call?.live && !this.call.paused) {
+              this.audioNotice.textContent = "Incoming audio expired · Your microphone is still on. Tap Stop talking to turn it off.";
+              this.audioNotice.hidden = false;
+            }
+            return;
+          }
           if (data.state === "failed") return finish(alt.errors.join(" · ") || "Tuya audio unavailable.");
           if (!data.pcm) {
             if (data.state !== "connecting") alt.errors.push(source + (data.state === "no_audio" ? " no audio" : " unavailable"));
@@ -1009,7 +1046,7 @@
           alt.next = Math.max(alt.next, ctx.currentTime + 0.12);
           node.start(alt.next);
           alt.next += buffer.duration;
-        }, {type:"tuya_intercom/listen", camera:this.camera, ...(direct ? {direct:true} : {})}, {resubscribe:false});
+        }, {type:"tuya_intercom/listen", camera:this.camera, renewable:true, ...(direct ? {direct:true} : {})}, {resubscribe:false});
         if (!active()) await unsubscribe();
         else alt.unsubscribe = unsubscribe;
       } catch (error) {
@@ -1184,6 +1221,7 @@
       this.showLevels();
       this.updateAudioButtons();
       this.reconnectTalk.hidden = !this.call?.live || !this.call.preview || this.call.paused;
+      if (!this.alternate && (!this.call?.live || this.call.paused)) this.audioNotice.hidden = true;
       if (!this.call?.live || this.call.paused) this.talkPath.hidden = true;
       this.pauseMic.hidden = !this.call?.live || !this.call.track || !!this.call.native;
       this.pauseMic.textContent = this.call?.paused ? "Resume mic" : "Mute mic";

@@ -201,6 +201,61 @@ async def check_video(hass):
         assert converted[4:8] == b"ftyp" and b"mp4a" in converted
 
 
+async def check_audio_renewal(hass, linked):
+    """Keep the original audio worker alive only for its owning dashboard."""
+    host = Mock(
+        data=hass.data, async_create_background_task=hass.async_create_background_task
+    )
+    client = Mock(subscriptions={})
+    client.user.is_admin = True
+    client.user.permissions.check_entity.return_value = True
+    started = asyncio.Event()
+
+    async def stream(hass, data, device, allowed, send):
+        assert allowed()
+        started.set()
+        await asyncio.Event().wait()
+
+    with (
+        patch.object(linked, "resolve", return_value=True),
+        patch.object(linked, "device_id", "test"),
+        patch.object(linked, "next_audio", 0),
+        patch.object(linked.video, "sd_cache", {"device_local_keys": {"test": "fake"}}),
+        patch.object(door, "linked_device_id", return_value="test"),
+        patch.object(direct_audio, "relay", side_effect=stream) as relay,
+        patch.object(door, "AUDIO_IDLE_SECONDS", 0.2),
+    ):
+        msg = {"camera": "camera.front", "direct": True, "id": 12, "renewable": True}
+        door.listen(host, client, msg)
+        worker = linked.audio_task
+        await asyncio.wait_for(started.wait(), 1)
+        renew = linked.renew_audio
+        assert not renew(Mock(), 12) and not renew(client, 13)
+        client.user.is_admin = False
+        assert not renew(client, 12)
+        client.user.is_admin = True
+        with patch.object(door, "AUDIO_IDLE_SECONDS", 2):
+            assert renew(client, 12)
+        await asyncio.sleep(0.25)
+        assert worker is linked.audio_task and not worker.done()
+        relay.assert_awaited_once()
+        # A second extension still has a finite deadline. No activity means exit.
+        assert renew(client, 12)
+        await asyncio.wait_for(worker, 1)
+        assert not linked.audio_task and not linked.renew_audio
+        assert not renew(client, 12)
+        assert client.send_message.call_args.args[0]["event"]["state"] == "ended"
+        linked.next_audio = 0
+        started.clear()
+        door.listen(host, client, {**msg, "id": 13})
+        await asyncio.wait_for(started.wait(), 1)
+        worker = linked.audio_task
+        client.subscriptions.pop(13)()
+        assert not linked.renew_audio(client, 13)
+        await asyncio.gather(worker, return_exceptions=True)
+        assert not linked.audio_task and not linked.renew_audio
+
+
 async def check_attendant(hass):
     """Exercise speech adapters, pickup, notice, private storage and deletion offline."""
     # Route already decoded PCM to the existing sender and never publish a clip.
@@ -440,7 +495,7 @@ async def main():
         ):
             registry.return_value.async_get_entity_id.return_value = source
             registry.return_value.async_get.return_value = SimpleNamespace(
-                platform="tuya", device_id="test"
+                platform="tuya", device_id="test", config_entry_id="test"
             )
             entries.return_value = [front, front]
             assert popup.paired_camera(registry.return_value, source) is None
@@ -505,6 +560,7 @@ async def main():
                     door.listen(hass, denied, {"camera": "camera.front", "id": 10})
                     denied.send_error.assert_called_once()
                 resolve.assert_not_called()
+            await check_audio_renewal(hass, linked)
             linked.on_update(["doorbell_pic"])
             assert not linked.last_stamp
             linked.on_update(["movement_detect_pic"])

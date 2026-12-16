@@ -20,7 +20,7 @@ After **End call**, an administrator with a matched go2rtc stream can see whethe
 
 [Tuya's doorbell calls guide](https://developer.tuya.com/en/docs/app-development/android-doorbell?id=Kalemt2dq2tjw) describes device-specific answer and hang-up messages. This integration receives a picture event and has no verified Tuya call identifier. See the [optional one-ring test](intercom-card.md#tuya-pickup) for devices that explicitly offer answer feedback. Home Assistant cannot dismiss another app’s notifications through Companion alerts.
 
-Switching tabs, hiding the app, leaving the dashboard or losing the HA connection closes the player. Returning to the tab does not reopen the camera. The player also closes after two minutes without interaction. During the final 15 seconds choose **Keep open** to extend it. Background sounds and speech cannot keep it open indefinitely.
+Switching tabs, hiding the app, leaving the dashboard or losing the HA connection closes the player. Returning to the tab does not reopen the camera. The player also closes after two minutes without interaction. During the final 15 seconds choose **Keep open** to extend video and the active Direct audio or Tuya audio session together. Interacting with the live player resets both idle timers. Only the dashboard that opened the audio can extend it. If incoming audio expires while Talk is on, your microphone may still be transmitting. Use **Stop talking** to release the microphone or **End call** to close the view. Background sounds and speech cannot keep it open indefinitely.
 
 ## Check the door at any time
 
@@ -67,15 +67,15 @@ Open **Live view → Listen**. Linked administrators can use Direct audio as des
 
 The card tries HTTPS FLV, fresh RTSP and HTTPS HLS in order. HLS may lag several seconds. It supports unencrypted MPEG-TS segments on the playlist origin. **Unavailable** means Tuya did not provide a usable link. **No audio** means the stream failed to deliver enough decodable audio. **Receiving sound** means the dashboard measured a signal. Verify it by listening to a visitor.
 
-The test needs camera read and control access and read access to the paired event. One dashboard can run it at a time. **Mute**, **Stop Tuya audio** and **End call** release it, as does leaving the view. It expires after two minutes. The test does not change Sentinel, Jarvis or the saved go2rtc source.
+The test needs camera read and control access and read access to the paired event. One dashboard can run it at a time. **Mute**, **Stop Tuya audio** and **End call** release it, as does leaving the view. It expires after two minutes without interaction in Live view. The test does not change Sentinel, Jarvis or the saved go2rtc source.
 
 ### Direct audio
 
 For administrators who linked the doorbell through the SD setup, the player automatically tries **Direct audio** once when listening is enabled and WebRTC has no audio track or stops sending audio packets for about five seconds. Quiet audio with packets arriving stays on WebRTC. Muted views and zero listening volume skip automatic startup.
 
-You can also choose **Direct audio** manually. This opens a second, experimental Tuya type 4 camera preview through the linked account for up to two minutes. It can use Tuya signaling or relay services and may compete with video on cameras that limit simultaneous sessions. Video from that extra connection is discarded. The existing HA video and microphone route remain in use. The test does not start recording. A manually running HA clip can include the received sound.
+You can also choose **Direct audio** manually. This opens a second, experimental Tuya type 4 camera preview through the linked account while Live view is active. The two-minute idle timeout applies. It can use Tuya signaling or relay services and may compete with video on cameras that limit simultaneous sessions. Video from that extra connection is discarded. The existing HA video and microphone route remain in use. The test does not start recording. A manually running HA clip can include the received sound.
 
-If an established camera connection drops or stops supplying audio for six seconds, Home Assistant closes it and tries once to reconnect within the original two-minute limit. The card distinguishes a disconnect, timeout, decoder error and normal expiry. Startup failures and deliberate stops do not trigger this retry.
+If an established camera connection drops or stops supplying audio for six seconds, Home Assistant closes it and tries once to reconnect within the current idle timeout. The card distinguishes a disconnect, timeout, decoder error and normal expiry. Startup failures and deliberate stops do not trigger this retry.
 
 1. Start **Live view**, tap **Listen** and wait for audio. If the switch does not happen, tap **Direct audio**. Wait for the status under the video. A successful SD read alone does not prove live audio support.
 2. With the phone away from the doorbell, ask someone outside to speak. Use headphones to reduce feedback. Tap **Talk** and verify both directions. **Mute mic** keeps the WebRTC connection open for listening while suppressing the microphone. **Resume mic** turns it back on. Use **Stop talking** to release the microphone completely.
