@@ -761,6 +761,29 @@ class RecordingTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             sd_access.excerpt(backend, "front", clip, 99, None)
 
+    def test_sd_preview_reports_only_relative_media_time(self):
+        progress = sd_access.PlaybackProgress()
+        backend = Mock()
+        clip = {"start": 100, "end": 200, "date": "2026-12-16"}
+        backend.receive_clip.side_effect = lambda *args, **kwargs: args[5].write_bytes(
+            b"0000ftypTEST"
+        )
+        with patch.object(sd_access, "browser_clip", return_value=b"sample"):
+            sd_access.excerpt(
+                backend, "front", clip, 105, None, progress=progress, seconds=10
+            )
+        call = backend.receive_clip.call_args
+        self.assertEqual(call.args[3:5], (105, 115))
+        report = call.kwargs["video_progress"]
+        report(3_600_000, 1000)
+        report(3_607_000, 1000)
+        report(3_606_500, 1000)
+        self.assertEqual(progress.snapshot, {"stage": "reading", "seconds": 7})
+        report(None, None)
+        self.assertEqual(progress.snapshot, {"stage": "preparing"})
+        with self.assertRaises(ValueError):
+            sd_access.excerpt(backend, "front", clip, 105, None, seconds=90)
+
     def test_private_folder_and_chunk_limits(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

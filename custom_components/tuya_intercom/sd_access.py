@@ -273,11 +273,32 @@ def browse(backend, device, day, cancel):
     return clips
 
 
-def excerpt(backend, device, clip, position, cancel):
+class PlaybackProgress:
+    """Publish only relative media time, never a frame or camera timestamp."""
+
+    def __init__(self):
+        self.first = None
+        self.span = 0
+        self.snapshot = {"stage": "connecting"}
+
+    def packet(self, timestamp, scale):
+        if timestamp is None and scale is None:
+            self.snapshot = {"stage": "preparing"}
+            return
+        if type(timestamp) is int and type(scale) is int and scale > 0:
+            seconds = timestamp / scale
+            if self.first is None:
+                self.first = seconds
+            self.span = max(self.span, int(seconds - self.first))
+        # Replace the snapshot as a unit for the HA loop reading this worker.
+        self.snapshot = {"stage": "reading", "seconds": self.span}
+
+
+def excerpt(backend, device, clip, position, cancel, *, progress=None, seconds=60):
     """Remux only a bounded excerpt. The original SD recording stays on the device."""
-    if not clip["start"] <= position < clip["end"]:
+    if not clip["start"] <= position < clip["end"] or seconds not in (10, 60):
         raise ValueError
-    end = min(clip["end"], position + 60)
+    end = min(clip["end"], position + seconds)
     raw = clip.get("raw", {})
     encrypted = str(raw.get("encrypt")).lower() in ("1", "true") or bool(
         raw.get("uuid") and (raw.get("encryptMD5") or raw.get("encrypt_md5"))
@@ -298,6 +319,7 @@ def excerpt(backend, device, clip, position, cancel):
                 {"fragments": [{"start": position, "end": end}]}, separators=(",", ":")
             ),
             cancel_event=cancel,
+            video_progress=progress.packet if progress else None,
         )
         if not 12 <= path.stat().st_size <= 32 * 1024 * 1024:
             raise ValueError
@@ -343,7 +365,7 @@ def browser_clip(path):
     return target.read_bytes()
 
 
-def request(data, device, operation, args, cancel):
+def request(data, device, operation, args, cancel, progress=None, seconds=60):
     """All native dependencies and blocking I/O stay off HA's event loop."""
     if (
         not data
@@ -365,7 +387,12 @@ def request(data, device, operation, args, cancel):
             else on_demand_offer_retries
         )
         with scope():
-            result = operation(backend, device, *args, cancel)
+            if operation is excerpt:
+                result = operation(
+                    backend, device, *args, cancel, progress=progress, seconds=seconds
+                )
+            else:
+                result = operation(backend, device, *args, cancel)
         return result, data, source
     finally:
         close = getattr(backend, "close", None)

@@ -1,5 +1,7 @@
 # Tuya Intercom 0.5.9
 
+SD playback shows elapsed time, seconds of video received, MP4 preparation and file transfer progress. Choose **Preview 10s** to check a longer recording before loading up to a minute. The bar shows activity during steps with no known total.
+
 After **End call**, open the SD recording once. If Direct audio or a previous SD session is still closing, the player waits up to 15 seconds and retries the same selection. It also waits for a local clip to finish saving. Repeated taps cannot replace the active request.
 
 If an operation is still active, the card identifies it. Other dashboards, active recordings and diagnostics are left alone. [SD playback guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.9/docs/intercom-card.md#recordings)

@@ -460,6 +460,7 @@ def listen(hass, connection, msg):
                 "record_stop",
                 "bridge_status",
                 "sd",
+                "sd_progress",
                 "clip",
                 "delete_clip",
             ]
@@ -477,6 +478,7 @@ def listen(hass, connection, msg):
         vol.Optional("start"): int,
         vol.Optional("end"): int,
         vol.Optional("position"): int,
+        vol.Optional("seconds"): vol.In((10, 60)),
         vol.Optional("pipeline"): vol.All(str, vol.Length(max=128)),
         vol.Optional("message"): vol.All(str, vol.Length(max=180)),
         vol.Optional("chime"): bool,
@@ -649,6 +651,7 @@ async def door_command(hass, connection, msg):
         "record_status",
         "record_stop",
         "sd",
+        "sd_progress",
         "clip",
         "delete_clip",
     ):

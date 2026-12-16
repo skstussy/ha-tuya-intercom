@@ -395,6 +395,13 @@ async def main():
             assert linked.sd_blocker() is None
             linked.audio_task = linked.call_check.task = None
             linked.direct_audio = False
+            progress = sd_access.PlaybackProgress()
+            owner = object()
+            linked.video.sd_progress = (owner, progress)
+            query = {"action": "sd_progress"}
+            assert await linked.video.handle(object(), query, None) == {}
+            assert await linked.video.handle(owner, query, None) == progress.snapshot
+            linked.video.sd_progress = None
             linked.phone.store = AsyncMock()
             linked.phone.store.async_load.return_value = None
             assert linked.phone.summary()["status"] == "Off"

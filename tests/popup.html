@@ -239,6 +239,30 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   await opening;
   check(sdRequests===2 && !field("sdPlay").disabled && field("videoSave").download.includes(String(first+65)),
     "SD opens original selection after cleanup");
+  const interval = window.setInterval;
+  let step, finishRead, duration, stage={stage:"reading",seconds:4};
+  window.setInterval = (callback,ms) => {step=callback;return 0;};
+  hass.callWS = async msg=>{
+    if (msg.action==="sd_progress") return stage;
+    if (msg.action==="sd") {
+      duration=msg.seconds;
+      return new Promise(resolve=>finishRead=resolve);
+    }
+    return savedSD(msg);
+  };
+  const sample=card.openMovie(true,10);
+  window.setInterval=interval;
+  check(duration===10 && !field("sdProgress").hidden && field("sdShort").disabled,"ten second preview starts");
+  await step();
+  check(field("sdBar").value===4 && field("sdBar").max===10 &&
+    field("videoInfo").textContent.includes("4 of 10s"),"progress uses video timestamps");
+  stage={stage:"preparing"};
+  await step();
+  check(!field("sdBar").hasAttribute("value") && field("videoInfo").textContent.includes("Preparing MP4"),
+    "no fabricated conversion percentage");
+  finishRead({id:"preview",size:3});
+  await sample;
+  check(field("sdProgress").hidden && !field("sdShort").disabled,"progress clears after transfer");
   hass.callWS = async () => { sdRequests++; throw {code:"sd_audio_active",message:"private"}; };
   await card.openMovie(true);
   check(sdRequests===3 && field("videoInfo").textContent.includes("Direct audio is running") &&

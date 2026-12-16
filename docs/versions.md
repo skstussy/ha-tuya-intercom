@@ -90,7 +90,7 @@ Listening can switch to Direct audio when WebRTC has no audio track or stops del
 
 ## 0.5.9
 
-SD playback identifies busy sessions and waits briefly for cleanup after a call. The dashboard accepts one SD request at a time and keeps the selected recording during the wait.
+SD playback adds a 10-second preview, elapsed time and progress based on video timestamps and transferred bytes. It identifies busy sessions and waits briefly for cleanup after a call. The dashboard accepts one SD request at a time and keeps the selected recording during the wait.
 
 ### Test coverage
 

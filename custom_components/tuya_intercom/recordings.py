@@ -130,6 +130,7 @@ class Recordings:
         self.sd_source = None
         self.sd_preview = None
         self.sd_pending = self.expiry = None
+        self.sd_progress = None
         self.cancel = threading.Event()
         self.closed = False
 
@@ -244,6 +245,7 @@ class Recordings:
             operation, args = sd_access.excerpt, (clip, msg["position"])
         self.clear_preview()
         self.cancel = threading.Event()
+        progress = sd_access.PlaybackProgress()
         pending = self.sd_pending = self.hass.async_add_executor_job(
             sd_access.request,
             self.sd_cache or self.door.entry.data.get("sd"),
@@ -251,11 +253,15 @@ class Recordings:
             operation,
             args,
             self.cancel,
+            progress,
+            msg.get("seconds", 60),
         )
+        self.sd_progress = (owner, progress)
         try:
             async with asyncio.timeout(90):
                 result, data, source = await asyncio.shield(pending)
         finally:
+            self.sd_progress = None
             self.cancel.set()
 
             def settled(job):
@@ -296,6 +302,10 @@ class Recordings:
             return {"status": self.status, "busy": bool(self.task)}
         if action == "sd":
             return await self.sd(owner, msg)
+        if action == "sd_progress":
+            if self.sd_progress and self.sd_progress[0] is owner:
+                return self.sd_progress[1].snapshot
+            return {}
         if action == "delete_clip":
             if self.task or not NAME.fullmatch(key) or self.root.is_symlink():
                 raise ValueError

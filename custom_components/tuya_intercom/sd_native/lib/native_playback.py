@@ -63,9 +63,11 @@ class NativePlaybackSessionRunner:
         with self.muxer_factory(output_path) as muxer:
             if isinstance(muxer, NativePlaybackMuxer):
                 muxer.require_audio = False
-            audit = NativePlaybackEventAudit(muxer.handle_event)
+            audit = NativePlaybackEventAudit(muxer.handle_event, kwargs.get("video_progress"))
             self._start_playback(request, audit.handle_event)
             audit.require_audio_video(allow_completed_video_only=True)
+            if kwargs.get("video_progress"):
+                kwargs["video_progress"](None, None)
         if not looks_like_mp4(output_path):
             raise NativePlaybackError("APK-native playback did not create a media file")
 
@@ -129,10 +131,11 @@ class NativePlaybackSessionRunner:
 class NativePlaybackEventAudit:
     """Validate and count APK playback callbacks before success is allowed."""
 
-    def __init__(self, forward: Callable[[dict[str, Any]], None]) -> None:
+    def __init__(self, forward: Callable[[dict[str, Any]], None], video_progress=None) -> None:
         if not callable(forward):
             raise NativePlaybackError("APK-native playback audit requires an event handler")
         self._forward = forward
+        self._video_progress = video_progress
         self.started = False
         self.finished = False
         self.video_packets = 0
@@ -155,6 +158,9 @@ class NativePlaybackEventAudit:
             codec = _codec_name(payload.get("info") or {})
             if codec in {"h264", "avc", "hevc"}:
                 self.video_packets += 1
+                if self._video_progress:
+                    info = payload.get("info") or {}
+                    self._video_progress(info.get("timestamp"), info.get("timestampScale", 1000))
             elif codec in {
                 "aac",
                 "mpeg4-generic",

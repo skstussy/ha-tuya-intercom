@@ -1541,6 +1541,8 @@
           #sdTimeline{position:relative;height:22px;background:var(--secondary-background-color);border-radius:6px;overflow:hidden}
           #sdTimeline i{position:absolute;top:3px;bottom:3px;background:#039bb1;border-radius:2px;min-width:2px}
           #sdTools{display:grid;gap:10px} #sdSeek{accent-color:#039bb1}
+          #sdProgress{display:flex;gap:12px;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
+          #sdBar{min-width:40px;width:0;flex:1;height:10px;accent-color:var(--primary-color)}
           #clipDelete{color:var(--error-color)}
           #labels{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));max-height:172px;overflow:auto;width:100%}
           label{display:flex;gap:6px;align-items:center}
@@ -1597,6 +1599,7 @@
             <section>
               <div class="pair"><button id="localTab">HA clips</button><button id="sdTab">SD card</button></div>
               <p id="videoInfo" role="status"></p>
+              <div id="sdProgress" hidden><progress id="sdBar" aria-label="SD playback progress"></progress><span id="sdElapsed"></span></div>
               <div id="localTools" class="pair">
                 <select id="clipList" aria-label="Private Home Assistant clips"></select>
                 <button id="clipPlay">Open clip</button><button id="clipDelete">Delete</button>
@@ -1608,7 +1611,8 @@
                 <div id="sdTimeline" hidden aria-label="Recorded times over 24 hours"></div>
                 <select id="sdList" hidden aria-label="SD recording"></select>
                 <input id="sdSeek" hidden type="range" min="0" step="1" aria-label="Start time within recording">
-                <button id="sdPlay" hidden>Open recording</button>
+                <div class="pair"><button id="sdShort" hidden>Preview 10s</button>
+                  <button id="sdPlay" hidden>Open recording</button></div>
               </div>
               <video id="movie" controls playsinline hidden preload="metadata"></video>
               <a id="videoSave" hidden>Download MP4</a>
@@ -1742,6 +1746,7 @@
       el("sdSeek").oninput = () => this.selectTime(false);
       el("clipPlay").onclick = () => this.openMovie(false);
       el("sdPlay").onclick = () => this.openMovie(true);
+      el("sdShort").onclick = () => this.openMovie(true,10);
       el("clipDelete").onclick = async () => {
         const clip = el("clipList").value;
         if (!clip || !confirm("Delete this private Home Assistant clip? SD recordings will stay on the doorbell.")) return;
@@ -2138,6 +2143,7 @@
       this.movieUrl = null;
       const movie = this.$("movie");
       if (!movie) return;
+      this.$("sdProgress").hidden = true;
       movie.pause();
       movie.removeAttribute("src");
       movie.load();
@@ -2153,7 +2159,7 @@
       el("localTab").disabled = !sd;
       el("localTools").hidden = sd || !this.data.clips.length;
       el("sdTools").hidden = !sd || !this.data.sd_linked;
-      for (const id of ["sdTimeline","sdList","sdSeek","sdPlay"]) el(id).hidden = true;
+      for (const id of ["sdTimeline","sdList","sdSeek","sdPlay","sdShort"]) el(id).hidden = true;
       const now = new Date();
       el("sdDay").max = new Date(now - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
       if (!el("sdDay").value) el("sdDay").value = el("sdDay").max;
@@ -2169,9 +2175,46 @@
 
     lockSD(locked) {
       this.sdLocked = locked;
-      for (const id of ["sdDay","sdBrowse","sdMonth","sdDates","sdList","sdSeek","sdPlay"])
+      for (const id of ["sdDay","sdBrowse","sdMonth","sdDates","sdList","sdSeek","sdPlay","sdShort"])
         this.$(id).disabled = locked;
       this.$("sdTools").setAttribute("aria-busy", String(locked));
+      this.$("sdProgress").hidden = !locked;
+      this.$("sdBar").removeAttribute("value");
+      this.$("sdElapsed").textContent = "";
+    }
+
+    watchSD(fields, valid) {
+      const el = this.$, bar = el("sdBar"), info = el("videoInfo");
+      const start = performance.now();
+      const duration = Math.min(fields.seconds, fields.end - fields.position);
+      let polling = false, stopped = false;
+      if (duration) info.textContent = "Connecting to the doorbell…";
+      const timer = setInterval(async () => {
+        if (!valid() || stopped) return clearInterval(timer);
+        el("sdElapsed").textContent = Math.floor((performance.now()-start)/1000) + "s elapsed";
+        if (!duration || polling) return;
+        polling = true;
+        try {
+          const state = await command(this.camera, "sd_progress");
+          if (!valid() || stopped) return;
+          if (state.stage === "reading") {
+            const seconds = state.seconds;
+            if (Number.isInteger(seconds) && seconds >= 0 && seconds <= duration) {
+              info.textContent = "Reading SD video · " + seconds + " of " + duration + "s";
+              bar.max = duration;
+              bar.value = seconds;
+            } else {
+              bar.removeAttribute("value");
+              info.textContent = "Reading SD video…";
+            }
+          } else if (state.stage === "preparing") {
+            bar.removeAttribute("value");
+            info.textContent = "Preparing MP4…";
+          }
+        } catch { /* The original read can complete without status updates. */ }
+        finally { polling = false; }
+      }, 1000);
+      return () => { stopped = true; clearInterval(timer); };
     }
 
     async readSD(fields) {
@@ -2189,7 +2232,10 @@
       // Retry only a refused request during cleanup. Never repeat an accepted read.
       for (let attempt = 0; valid(); attempt++) {
         try {
-          const result = await command(camera,"sd",fields);
+          const stop = this.watchSD(fields,valid);
+          let result;
+          try { result = await command(camera,"sd",fields); }
+          finally { stop(); }
           if (!valid()) break;
           info.textContent = reading;
           return result;
@@ -2262,10 +2308,11 @@
       seek.max = b-a-1;
       if (reset) seek.value = 0;
       const pos = a + Number(seek.value);
+      el("sdShort").hidden = b-pos <= 10;
       el("sdPlay").textContent = "Open " + Math.min(b-pos,60) + "s from " + new Date(pos*1000).toLocaleTimeString();
     }
 
-    async openMovie(sd) {
+    async openMovie(sd, seconds = 60) {
       if (sd && this.sdLocked) return;
       this.dropVideo();
       const el = this.$, token = this.movieToken, owner = current()?.connection;
@@ -2277,13 +2324,18 @@
           const [start,end] = this.rows[+el("sdList").value];
           time = start+Number(el("sdSeek").value);
           el("videoInfo").textContent = "Reading recording from SD…";
-          item = await this.readSD({start,end,position:time});
+          item = await this.readSD({start,end,position:time,seconds});
         } else time = Number(item.id.split("-")[0]);
         if (!item?.size || item.size > 33554432) throw Error();
         const parts = [];
         for (let offset=0;offset<item.size;) {
           if (!valid()) return;
-          el("videoInfo").textContent = "Loading · " + Math.floor(offset*100/item.size) + "%";
+          if (sd) {
+            el("sdBar").max = item.size;
+            el("sdBar").value = offset;
+            el("sdElapsed").textContent = Math.floor(offset*100/item.size) + "%";
+            el("videoInfo").textContent = "Transferring MP4…";
+          } else el("videoInfo").textContent = "Loading · " + Math.floor(offset*100/item.size) + "%";
           const data = await command(this.camera,"clip",{clip:item.id,offset});
           const part = Uint8Array.from(atob(data.part),c=>c.charCodeAt(0));
           if (!part.length || offset+part.length>item.size) throw Error();
