@@ -1680,12 +1680,17 @@
           #inline:not(:empty) + .hero{display:none}
           #inline:empty{display:none}
           #inline:not(:empty) ~ #mailNotice{display:none}
-          #mailNotice{display:flex;gap:10px;align-items:center;padding:12px 14px;
+          #mailNotice{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 14px;
             background:#116b8115;border-bottom:1px solid var(--line)}
           #mailNotice ha-icon{color:var(--primary-color);--mdc-icon-size:24px}
           #mailNotice div{flex:1;min-width:0;font-size:14px}
           #mailNotice small{display:block;color:var(--soft);margin-top:3px}
-          #mailPlay{background:#12687c;color:white;border-radius:22px;padding:0 16px}
+          #mailPlay{background:#12687c;color:white;border-radius:22px;min-width:70px;padding:0 12px}
+          #mailProgress{display:flex;width:100%;align-items:center;gap:10px;font-size:13px;padding:0;
+            font-variant-numeric:tabular-nums;color:var(--soft)}
+          #mailSeek{flex:1;min-width:0;min-height:32px;accent-color:var(--primary-color,#12687c);padding:0;margin:0}
+          #mailHint:not(:empty){width:100%;font-size:13px;color:var(--soft)}
+          #mailHint:empty{display:none}
           #mailDismiss{background:transparent;font-size:20px;padding:0 8px}
           .identity,.actions,.row,.bar,.pair{display:flex;align-items:center;gap:10px}
           .identity img{width:54px;height:54px;object-fit:contain}
@@ -1794,6 +1799,12 @@
             <div role="status"><b id="mailTitle"></b><small id="mailWhen"></small></div>
             <button id="mailPlay" aria-label="Play saved voicemail">Play</button>
             <button id="mailDismiss" aria-label="Dismiss voicemail notice">×</button>
+            <audio id="mailQuick" preload="metadata" hidden></audio>
+            <section id="mailProgress" hidden>
+              <input type="range" id="mailSeek" aria-label="Voicemail position" min="0" value="0" step="0.1">
+              <span id="mailTime"></span>
+            </section>
+            <span id="mailHint" role="status"></span>
           </div>
           <small id="ringResult" role="status"></small>
           <small id="bridgeNote" role="status"></small>
@@ -2031,22 +2042,34 @@
         if (this.cast) return this.cast.abort();
         if (confirmSend("Send this voice message or test to the doorbell at " + el("voiceLevel").value + "%?")) this.speak();
       };
-      el("mailList").onchange = () => this.dropAudio();
+      el("mailList").onchange = () => { if (!this.mailToken?.quick) this.dropAudio(); };
       el("mailDismiss").onclick = () => {
+        if (this.mailToken?.quick) this.dropAudio();
         this.dismissedMail = this.mailNoticeTime;
         el("mailNotice").hidden = true;
       };
+      const quickAudio = el("mailQuick");
       el("mailPlay").onclick = () => {
         if (active || document.hidden || el("mailNotice").hidden || !this.mailNoticeTime) return;
-        el("mailList").value = String(this.mailNoticeTime);
-        if (!el("mailList").value) return;
-        el("controls").open = el("answering").open = true;
-        el("mailbox").scrollIntoView({block:"center"});
-        this.loadMessage(true);
+        if (!this.mailToken?.quick) return this.loadMessage(true);
+        if (quickAudio.paused) this.playQuick(this.mailToken);
+        else quickAudio.pause();
+      };
+      quickAudio.onplay = quickAudio.onpause = quickAudio.onended = () => this.updateQuick();
+      quickAudio.ontimeupdate = quickAudio.onloadedmetadata = () => this.updateQuick();
+      el("mailSeek").oninput = () => {
+        if (this.mailToken?.quick && Number.isFinite(quickAudio.duration))
+          quickAudio.currentTime = Number(el("mailSeek").value);
+      };
+      quickAudio.onerror = () => {
+        if (this.mailToken?.quick && quickAudio.error) {
+          this.dropAudio();
+          el("mailHint").textContent = "Could not play this message. Try again.";
+        }
       };
       el("answering").ontoggle = () => {
         if (!el("answering").open) {
-          this.dropAudio();
+          if (!this.mailToken?.quick) this.dropAudio();
           if (this.cast?.previewOnly) this.cast.abort();
         }
       };
@@ -2395,9 +2418,38 @@
         await bridge(current(), latest.stream, signal, play, fail, {stream:destination.stream});
       } catch { fail(); }
     }
+    updateQuick() {
+      const el = this.$, audio = el("mailQuick");
+      const ready = this.mailToken?.quick && audio.hasAttribute("src");
+      const label = ready && !audio.paused ? "Pause" : "Play";
+      if (el("mailPlay").textContent !== label) {
+        el("mailPlay").textContent = label;
+        el("mailPlay").setAttribute("aria-label", label + " saved voicemail");
+      }
+      el("mailProgress").hidden = !ready || !Number.isFinite(audio.duration);
+      if (el("mailProgress").hidden) return;
+      const clock = s => Math.floor(s/60) + ":" + String(Math.floor(s%60)).padStart(2,"0");
+      el("mailSeek").max = audio.duration;
+      el("mailSeek").value = audio.currentTime;
+      el("mailTime").textContent = clock(audio.currentTime) + " / " + clock(audio.duration);
+      el("mailSeek").setAttribute("aria-valuetext", el("mailTime").textContent);
+    }
+    async playQuick(token) {
+      this.$("mailHint").textContent = "";
+      try { await this.$("mailQuick").play(); }
+      catch {
+        if (this.mailToken === token && this.$("mailQuick").paused)
+          this.$("mailHint").textContent = "Tap Play again to listen.";
+      }
+    }
     dropAudio() {
-      const audio = this.$("mailAudio");
+      const audio = this.$(this.mailToken?.quick ? "mailQuick" : "mailAudio");
       this.mailToken = null;
+      if (this.$("mailPlay")) {
+        this.$("mailPlay").disabled = false;
+        this.$("mailHint").textContent = "";
+        this.updateQuick();
+      }
       if (audio?.hasAttribute("src")) {
         audio.pause();
         audio.removeAttribute("src");
@@ -2405,26 +2457,32 @@
         audio.hidden = true;
       }
     }
-    async loadMessage(play = false) {
+    async loadMessage(quick = false) {
       this.dropAudio();
-      const token = this.mailToken = Symbol(), el = this.$;
-      const timestamp = Number(el("mailList").value);
-      el("answerError").textContent = "";
+      const el = this.$, token = this.mailToken = {quick};
+      const timestamp = quick ? this.mailNoticeTime : Number(el("mailList").value);
+      const audio = el(quick ? "mailQuick" : "mailAudio");
+      const hint = el(quick ? "mailHint" : "answerError");
+      if (quick) el("mailPlay").disabled = true;
+      hint.textContent = quick ? "Loading voicemail…" : "";
       try {
         const item = await command(this.camera, "mail", {timestamp});
-        if (token !== this.mailToken || !this.isConnected || !el("answering").open ||
-            !el("controls").open || document.hidden || active) return;
+        if (token !== this.mailToken) return;
+        const closed = quick ? el("mailNotice").hidden || timestamp !== this.mailNoticeTime
+          : !el("answering").open || !el("controls").open;
+        if (!this.isConnected || closed || document.hidden || active) return this.dropAudio();
         if (!item?.wav || item.time !== timestamp) throw Error();
-        el("mailAudio").src = "data:audio/wav;base64," + item.wav;
-        el("mailAudio").hidden = false;
-        if (play) {
-          try { await el("mailAudio").play(); }
-          catch {
-            if (this.mailToken === token) el("answerError").textContent = "Tap Play on the audio player to listen.";
-          }
-        }
+        hint.textContent = "";
+        audio.src = "data:audio/wav;base64," + item.wav;
+        if (quick) {
+          el("mailPlay").disabled = false;
+          await this.playQuick(token);
+        } else audio.hidden = false;
       } catch {
-        if (this.mailToken === token) el("answerError").textContent = "Message unavailable.";
+        if (this.mailToken === token) {
+          this.dropAudio();
+          hint.textContent = "Message unavailable.";
+        }
       }
     }
     showVoicemail(messages, ref = new URLSearchParams(location.search).get("intercom_mail")) {
@@ -2439,7 +2497,12 @@
       // Never silently substitute a different recording for a deleted one.
       const targeted = linked && (messages[0]?.time || 0) <= this.linkOpenedAt;
       const message = targeted ? messages.find(m => m.ref === linked) : messages[0];
-      this.mailNoticeTime = message?.time || 0;
+      const timestamp = message?.time || 0;
+      if (timestamp !== this.mailNoticeTime) {
+        if (this.mailToken?.quick) this.dropAudio();
+        el("mailHint").textContent = "";
+      }
+      this.mailNoticeTime = timestamp;
       notice.hidden = (!message && !targeted) || this.dismissedMail === this.mailNoticeTime;
       if (notice.hidden) return;
       const title = message ? "Voicemail saved" : "Voicemail unavailable";
@@ -2517,7 +2580,7 @@
         const before = list.value;
         list.replaceChildren(...messages.map(m => new Option(new Date(m.time*1000).toLocaleString() + " · " + m.seconds + " s", m.time)));
         if (messages.some(m => String(m.time) === before)) list.value = before;
-        else this.dropAudio();
+        else if (!this.mailToken?.quick) this.dropAudio();
       }
     }
     async service(domain, action, values = {}) {

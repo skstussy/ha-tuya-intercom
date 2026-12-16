@@ -337,21 +337,61 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   fixture.answer.messages.unshift({time:456,seconds:4,ref:"b".repeat(24)});
   await card.fetch();
   check(!voiceNotice.hidden && field("mailWhen").textContent.includes("4 s"), "new voicemail after dismissal");
-  let requestedMail, plays=0;
-  privatePlayer.play=async()=>{plays++;};
+  const quickPlayer=field("mailQuick");
+  let requestedMail, plays=0, paused=true;
+  Object.defineProperties(quickPlayer,{
+    paused:{get:()=>paused}, duration:{value:8}, currentTime:{writable:true,value:0}
+  });
+  quickPlayer.play=async()=>{plays++;paused=false;quickPlayer.dispatchEvent(new Event("play"));};
+  quickPlayer.pause=()=>{paused=true;quickPlayer.dispatchEvent(new Event("pause"));};
+  const silentWav="UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA==";
   hass.callWS=async msg=>{
     if (msg.action!=="mail") return beforeLevel(msg);
     requestedMail=msg.timestamp;
-    return {time:msg.timestamp,wav:"UklG"};
+    return {time:msg.timestamp,wav:silentWav};
   };
   card.showVoicemail(fixture.answer.messages, "c".repeat(24));
   check(field("mailPlay").hidden && !requestedMail, "deleted notification cannot play another message");
   card.showVoicemail(fixture.answer.messages, oldRef);
   check(!field("mailPlay").hidden && !requestedMail && !plays, "notification never autoplays");
+  menu.open=false;
+  await settle();
+  const selection=field("mailList").value;
+  const beforeScroll=window.scrollY;
   field("mailPlay").click();
   await settle();
-  check(menu.open && field("answering").open && requestedMail===123 && plays===1 &&
-    !privatePlayer.hidden && !view() && !rawMic, "Play opens the correct private voicemail");
+  check(!menu.open && !field("answering").open && requestedMail===123 && plays===1 &&
+    !field("mailProgress").hidden && field("mailPlay").textContent==="Pause" && voiceNotice.contains(quickPlayer) &&
+    privatePlayer.hidden && field("mailList").value===selection && window.scrollY===beforeScroll &&
+    !view() && !rawMic, "Play stays on the banner for the linked message");
+  card.showVoicemail(fixture.answer.messages, oldRef);
+  check(!field("mailProgress").hidden && plays===1,"refresh keeps inline audio");
+  field("mailPlay").click();
+  field("mailSeek").value="3.5";
+  field("mailSeek").dispatchEvent(new Event("input"));
+  quickPlayer.dispatchEvent(new Event("timeupdate"));
+  check(paused && field("mailTime").textContent==="0:03 / 0:08" && field("mailPlay").textContent==="Play",
+    "pause and seek on the banner");
+  field("mailPlay").click();
+  check(!paused && plays===2 && quickPlayer.currentTime===3.5, "resume from the same position");
+  field("mailDismiss").click();
+  check(voiceNotice.hidden && !quickPlayer.hasAttribute("src"), "dismiss releases inline audio");
+  card.showVoicemail(fixture.answer.messages, null);
+  quickPlayer.play=async()=>{throw Error("gesture required");};
+  field("mailPlay").click();
+  await settle();
+  check(requestedMail===456 && !field("mailPlay").disabled && field("mailHint").textContent.includes("Tap Play") &&
+    !menu.open, "blocked playback has a manual inline control");
+  card.showVoicemail(fixture.answer.messages, oldRef);
+  check(!quickPlayer.hasAttribute("src") && !field("mailPlay").hidden &&
+    !field("mailHint").textContent, "switching notification clears previous player");
+  let finishMail;
+  hass.callWS=msg=>new Promise(resolve=>{finishMail=()=>resolve({time:msg.timestamp,wav:"UklG"});});
+  field("mailPlay").click();
+  field("mailDismiss").click();
+  finishMail();
+  await settle();
+  check(!quickPlayer.hasAttribute("src") && voiceNotice.hidden,"dismiss cancels pending playback");
   hass.callWS=beforeLevel;
   menu.open=false;
   await settle();
@@ -368,7 +408,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(field("motion_switch").disabled && field("snapshot").hidden && field("capture").parentElement.hidden, "unavailable and restricted controls");
   check(!field("audioInfo").hidden && field("audioInfo").textContent.includes("no audio packets"), "troubleshoot missing audio");
   check(field("answering").hidden && !field("mailList").length, "mailbox removed for non-admin");
-  check(voiceNotice.hidden && !privatePlayer.hasAttribute("src") && !field("mailWhen").textContent,
+  check(voiceNotice.hidden && !privatePlayer.hasAttribute("src") && !quickPlayer.hasAttribute("src") && !field("mailWhen").textContent,
     "restricted dashboard has no voice notice or audio");
   check(field("signals").hidden && !field("signalLog").textContent, "no diagnostics on restricted dashboard");
   check(field("phoneAlerts").hidden && field("phoneTarget").options.length===1,"remove phone options when restricted");

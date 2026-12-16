@@ -7,7 +7,7 @@ type: custom:tuya-intercom-card
 entity: camera.front_door
 ```
 
-The card starts with **Intercom controls** collapsed. Expand this row for recordings, motion, photos, speaker, answering service, Audio Sentinel, phone alerts and diagnostics. Each section still opens independently. Closing the group hides private previews and stops local clip and voicemail playback. Live calls and background services continue. Controls that require administrator access remain hidden from other viewers.
+The card starts with **Intercom controls** collapsed. Expand this row for recordings, motion, photos, speaker, answering service, Audio Sentinel, phone alerts and diagnostics. Each section still opens independently. Closing the group hides private previews and stops playback inside the group. The voicemail banner above it has its own player. Live calls and background services continue. Controls that require administrator access remain hidden from other viewers.
 
 Tap **Incoming call** to open the video here with sound on. On-demand **Live view** starts muted. Tap **Listen** for incoming audio and **Talk** for a compatible speaker connection. The linked event and camera must belong to the same device. See [live view and two-way talk](live-view.md) for stream discovery.
 
@@ -17,7 +17,7 @@ This option starts off. On the dashboard you want the phone to open, an administ
 
 Under **Notify me about**, choose **Voicemail only**, **Rings only** or **Rings and voicemail**. Existing ring alerts stay set to **Rings only** until changed. Choose **Voicemail only** to keep Tuya Smart as the sole ring alert.
 
-After Home Assistant saves voicemail, the optional alert links to that message on the configured dashboard. Tap the notification, then **Play** on the card. Only authorized administrators can load the recording. The notification contains a random message reference and the dashboard path. It carries no recording, transcript or access credentials. Older recordings remain accessible from the mailbox. A link to a deleted or expired message cannot play a substitute.
+After Home Assistant saves voicemail, the optional alert links to that message on the configured dashboard. Tap the notification, then **Play** in the banner. Pause or drag the progress bar without opening Intercom controls. Only authorized administrators can load the recording. The notification contains a random message reference and the dashboard path. It carries no recording, transcript or access credentials. Older recordings remain accessible from the mailbox. A link to a deleted or expired message cannot play a substitute.
 
 With ring alerts enabled, the linked ring event sends a standard [tagged Companion notification](https://companion.home-assistant.io/docs/notifications/notifications-basic/#clearing). It includes a relative link to this dashboard and generic ring text that can appear on the lock screen. It contains no camera image, audio or pickup token. Treat the event as a possible press if your model sends doorbell pictures for other reasons.
 

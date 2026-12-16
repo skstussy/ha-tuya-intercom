@@ -116,6 +116,10 @@ Keep open extends the current incoming audio session with the video. The card wa
 
 Reduce the wait for an unanswered ring from 20 to 18 seconds. The dashboard and confirmation prompt show the delay used by Home Assistant. Play a saved voicemail from the card and optionally receive a link on your phone.
 
+## 0.6.6
+
+Play, pause and seek directly in the voicemail banner. The card keeps the mailbox closed and preserves its selected message.
+
 ### Test coverage
 
 | Check | Evidence |
