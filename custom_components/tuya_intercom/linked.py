@@ -34,9 +34,10 @@ class LinkedRingSensor(BinarySensorEntity):
     _attr_is_on = False
     _attr_available = False
 
-    def __init__(self, source: str, seconds: int) -> None:
+    def __init__(self, source: str, seconds: int, on_ring=None) -> None:
         self._source = source
         self._seconds = seconds
+        self._on_ring = on_ring
         self._attr_unique_id = f"linked_ring_{source}"
         self._attr_name = "Tuya Intercom Ring"
         self._attr_extra_state_attributes = {"pulse_seconds": seconds}
@@ -70,14 +71,18 @@ class LinkedRingSensor(BinarySensorEntity):
     def _update(self, event):
         old, new = event.data["old_state"], event.data["new_state"]
         self._attr_available = new is not None and new.state != STATE_UNAVAILABLE
+        pressed = False
         if not self._attr_available:
             self._cancel_timer()
             self._attr_is_on = False
         elif self.hass.is_running and fresh_picture(old, new, datetime.now(UTC)):
+            pressed = True
             self._cancel_timer()
             self._attr_is_on = True
             self._cancel = async_call_later(self.hass, self._seconds, self._reset)
         self.async_write_ha_state()
+        if pressed and self._on_ring:
+            self._on_ring(self.hass, self.entity_id, new.entity_id)
 
     @callback
     def _reset(self, _now):

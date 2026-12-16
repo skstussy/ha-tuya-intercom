@@ -7,6 +7,13 @@ from homeassistant.exceptions import ConfigEntryError
 from .api import TuyaAPI, TuyaAPIError
 from .const import CONF_SOURCE, DOMAIN, PLATFORMS
 from .coordinator import TuyaCoordinator
+from .popup import async_setup_popup
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Install the dashboard module and subscription once per HA process."""
+    await async_setup_popup(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

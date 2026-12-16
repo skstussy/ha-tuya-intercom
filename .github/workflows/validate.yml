@@ -23,7 +23,13 @@ jobs:
         run: |
           python -m pip install requests voluptuous
           python -m unittest discover -s tests -v
-      - name: Test the ring sensor on Home Assistant Core 2026.12.2
+      - name: Test dashboard behavior in Chrome with simulated streams
+        run: |
+          google-chrome --headless --disable-gpu --virtual-time-budget=4000 --dump-dom \
+            "file://$GITHUB_WORKSPACE/tests/popup.html" > "$RUNNER_TEMP/results.html"
+          grep '<output' "$RUNNER_TEMP/results.html"
+          grep -q '<output>PASS</output>' "$RUNNER_TEMP/results.html"
+      - name: Test the ring sensor and permissions on Home Assistant Core 2026.12.2
         run: |
           docker run --rm --network none --entrypoint python \
             -v "$GITHUB_WORKSPACE:/project:ro" -w /project \

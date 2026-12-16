@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Simulated Home Assistant dashboard</title>
+<body><output>Running</output><home-assistant></home-assistant>
+<script>
+const result = document.querySelector("output");
+const root = document.querySelector("home-assistant");
+const dom = root.attachShadow({ mode: "open" });
+const eventData = { camera: "camera.front", sensor: "binary_sensor.ring" };
+let ring, starts = 0, stops = 0, rawMic = 0, route = { allowed: true, stream: null };
+const hass = root.hass = {
+  panelUrl: "door", panels: { door: { component_name: "lovelace" }, settings: { component_name: "config" } },
+  states: { "camera.front": { attributes: { friendly_name: "<front>" }, state: "idle" },
+    "binary_sensor.ring": { attributes: {} } },
+  connection: { connected: true, async subscribeMessage(callback) { ring = callback; return async () => {}; } },
+  async callWS(msg) { return msg.type === "auth/sign_path" ? {path: msg.path} : route; },
+  hassUrl: path => "https://example.invalid" + path
+};
+let supported = true;
+class Player extends HTMLElement {
+  connectedCallback() {
+    this.emit("camera-capabilities-changed", { capabilities: { two_way_audio: supported } });
+    this.emit("stream-type-changed", { type: "web_rtc" });
+    this.emit("camera-stream-status-changed", { type: "web_rtc", hasAudio: true });
+  }
+  emit(name, detail) { this.dispatchEvent(new CustomEvent(name, {detail})); }
+  async toggleMicrophone() {
+    if (this.on) stops++; else starts++;
+    this.on = !this.on;
+    this.emit("microphone-changed", {state: this.on ? "on" : "off"});
+  }
+}
+customElements.define("ha-camera-stream", Player);
+let permission;
+Object.defineProperty(navigator, "mediaDevices", {value: {
+  getUserMedia() { rawMic++; return new Promise(resolve => permission = resolve); }
+}});
+window.WebSocket = class {
+  constructor() { queueMicrotask(() => this.onopen()); }
+  close() {}
+};
+window.RTCPeerConnection = class { close() {} };
+</script>
+<script src="../custom_components/tuya_intercom/popup.js"></script>
+<script>
+const view = () => dom.querySelector("tuya-intercom-view");
+const check = (value, name) => { if (!value) throw Error(name); };
+const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+(async () => {
+  hass.panelUrl = "settings";
+  ring(eventData);
+  check(!view(), "outside dashboard");
+  hass.panelUrl = "door";
+  ring({ ...eventData, camera: "camera.unavailable" });
+  check(!view(), "inaccessible camera");
+  ring(eventData);
+  await settle();
+  const v = view();
+  check(v.dialog.open && v.player.muted && !starts && !rawMic, "muted and private on ring");
+  check(v.heading.textContent === "<front>" && !v.heading.children.length, "safe title");
+  check(v.deadline > Date.now()+29000 && v.deadline <= Date.now()+30000, "30 second timer");
+  v.deadline = 10;
+  ring(eventData);
+  check(view() === v && v.deadline > Date.now(), "repeat press");
+  v.listen.click();
+  check(!v.player.muted && !starts, "listen without microphone");
+  v.talk.click();
+  check(starts === 1, "explicit native talk");
+  v.deadline = 1;
+  v.tick();
+  check(!view() && stops === 1, "timeout releases native microphone");
+  const card = document.createElement("tuya-intercom-card");
+  card.setConfig({entity: "camera.front"});
+  card.hass = hass;
+  dom.append(card);
+  supported = false;
+  card.querySelector("button").click();
+  await settle();
+  check(view().dialog.open && !view().deadline && view().talk.disabled, "manual view and no talk path");
+  view().close.click();
+  route = {allowed: true, stream: "renamed"};
+  ring(eventData);
+  await settle();
+  check(!rawMic && !view().talk.disabled, "discovery never starts the mic");
+  view().talk.click();
+  await settle();
+  check(rawMic === 1, "user activated bridge");
+  view().close.click();
+  let released = false;
+  permission({getTracks: () => [{stop: () => released = true}]});
+  await settle();
+  check(released && !view(), "late microphone permission cleanup");
+  result.textContent = "PASS";
+})().catch(error => result.textContent = String(error));
+</script>

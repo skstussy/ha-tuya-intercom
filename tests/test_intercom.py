@@ -69,6 +69,7 @@ with patch.dict(sys.modules, stub):
         config_flow,
         device_manager,
         diagnostics,
+        discovery,
         linked,
         stream_manager,
     )
@@ -76,6 +77,42 @@ with patch.dict(sys.modules, stub):
 
 def response(result=None, **kwargs):
     return Mock(**{"json.return_value": {"success": True, "result": result, **kwargs}})
+
+
+class DiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.source = {"url": "tuya://example.invalid?resolution=hd&device_id=unit123"}
+        self.stream = {"producers": [self.source]}
+
+    def test_renamed_stream_is_discovered_by_device(self):
+        streams = {
+            "patio": {"producers": [{"url": "rtsp://example.invalid"}]},
+            "new_alias": self.stream,
+        }
+        self.assertEqual(
+            discovery.match_stream(streams, "unit123"), ("new_alias", "matched")
+        )
+        self.assertEqual(discovery.match_stream(streams, "unit12"), (None, "missing"))
+
+    def test_no_guessing_by_name_or_multiple_feeds(self):
+        self.assertEqual(
+            discovery.match_stream({"hd": self.stream, "sd": self.stream}, "unit123"),
+            (None, "ambiguous"),
+        )
+        for name in ("unit123", "tuya://private", "front?password=example"):
+            self.assertIsNone(discovery.match_stream({name: self.stream}, "unit123")[0])
+
+    def test_no_mixed_or_malformed_sources(self):
+        for producer in (
+            None,
+            {},
+            {"url": 1},
+            {"url": "tuya://["},
+            {"url": "tuya://example.invalid?device_id=unit123&device_id=other"},
+            {"url": "rtsp://example.invalid?device_id=unit123"},
+        ):
+            streams = {"front": {"producers": [self.source, producer]}}
+            self.assertIsNone(discovery.match_stream(streams, "unit123")[0])
 
 
 class CloudTests(unittest.TestCase):

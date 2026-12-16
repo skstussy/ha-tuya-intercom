@@ -3,7 +3,8 @@
 import asyncio
 from datetime import UTC, datetime
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -14,6 +15,7 @@ from custom_components.tuya_intercom import (
     camera,
     config_flow,
     diagnostics,
+    popup,
 )
 from custom_components.tuya_intercom.linked import LinkedRingSensor
 
@@ -25,19 +27,51 @@ async def main():
         hass.state = CoreState.running
         source = "event.front_door_doorbell_picture"
         hass.states.async_set(source, "unknown")
-        sensor = LinkedRingSensor("tuya.testdoorbell_pic", 1)
+        sensor = LinkedRingSensor("tuya.testdoorbell_pic", 1, popup.async_show_camera)
         sensor.hass = hass
         sensor.entity_id = "binary_sensor.test_ring"
         transitions = []
+        viewers = []
+        for denied in (None, "camera.front", sensor.entity_id, source):
+            conn = Mock(subscriptions={})
+            conn.user.permissions.check_entity.side_effect = (
+                lambda entity, policy, denied=denied: entity != denied
+            )
+            popup.subscribe(hass, conn, {"id": 1, "type": "tuya_intercom/subscribe"})
+            conn.send_result.assert_called_once_with(1)
+            viewers.append(conn)
+        front = SimpleNamespace(
+            platform="tuya", entity_id="camera.front", disabled=False
+        )
 
         def record_state():
             transitions.append((sensor.available, sensor.is_on))
 
         with (
             patch.object(er, "async_get") as registry,
+            patch.object(er, "async_entries_for_device") as entries,
             patch.object(sensor, "async_write_ha_state", side_effect=record_state),
         ):
             registry.return_value.async_get_entity_id.return_value = source
+            registry.return_value.async_get.return_value = SimpleNamespace(
+                platform="tuya", device_id="test"
+            )
+            entries.return_value = [front, front]
+            assert popup.paired_camera(registry.return_value, source) is None
+            entries.return_value = [front]
+            with patch.object(popup.dr, "async_get") as devices:
+                test_hass = Mock()
+                test_hass.config_entries.async_entries.return_value = [
+                    SimpleNamespace(
+                        data={"source": "test"}, state=SimpleNamespace(value="loaded")
+                    )
+                ]
+                devices.return_value.async_get.return_value = SimpleNamespace(
+                    identifiers={("tuya", "sample")}
+                )
+                assert popup.linked_device_id(test_hass, "camera.front") == "sample"
+                assert popup.linked_device_id(test_hass, "camera.other") is None
+            assert await popup.discover(hass, "sample") == (None, "no_bridge")
             await sensor.async_added_to_hass()
             assert sensor.available and not sensor.is_on
             hass.states.async_set(
@@ -45,6 +79,11 @@ async def main():
             )
             await hass.async_block_till_done()
             assert transitions[-1] == (True, True), transitions
+            message = viewers[0].send_message.call_args.args[0]
+            assert message["event"] == {
+                "camera": "camera.front",
+                "sensor": sensor.entity_id,
+            }
             await asyncio.sleep(1.25)
             assert transitions[-1] == (True, False), transitions
             hass.states.async_set(source, "unavailable")
@@ -56,6 +95,11 @@ async def main():
             await hass.async_block_till_done()
             assert transitions[-1] == (True, False), transitions
             print("Home Assistant ring sensor transitions:", transitions)
+            viewers[0].send_message.assert_called_once()
+            for viewer in viewers[1:]:
+                viewer.send_message.assert_not_called()
+            for viewer in viewers:
+                viewer.subscriptions[1]()
 
 
 if __name__ == "__main__":
