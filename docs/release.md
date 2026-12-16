@@ -1,7 +1,7 @@
-# Tuya Intercom 0.4.3
+# Tuya Intercom 0.5.0
 
-**Try Tuya audio** offers a second way to listen when WebRTC carries live video but no outdoor sound. This is an experimental, on-demand test. It requires a compatible stream from your linked Tuya account. It does not change go2rtc or enable your microphone.
+Administrators can now use **Live view → Record → Stop** to save a private Home Assistant clip from the matched go2rtc stream. Open **Recordings → HA clips** to play, download or delete a clip. The limit is ten clips per doorbell, up to a minute and 32 MiB each. Outdoor audio is included when available.
 
-Update, restart Home Assistant and reopen the dashboard. Choose **Live view → Listen**, wait several seconds, then tap **Try Tuya audio** if offered. Allow up to a minute. Note the protocol and result shown under the video. Choose **End call** to release the player.
+For optional **SD card** playback, open **Reconfigure** on the linked entry and approve the QR login with Tuya Smart or Smart Life. This grants app account access and saves the session and linked camera key in HA. Protect backups. The experimental native reader uses the MIT-licensed playback engine from [Tuya Recordings](https://github.com/Wheemer/tuya-recordings). No separate integration is needed. Compatibility requires testing with your camera.
 
-[Incoming audio guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.4.3/docs/live-view.md#when-the-doorbell-sends-video-without-sound)
+Keep your existing card. Update, restart HA and reopen the dashboard. [Recording and playback guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.0/docs/intercom-card.md#recordings)

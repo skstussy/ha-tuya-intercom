@@ -1,6 +1,7 @@
 """Explicit QR setup and one-shot SD requests for one linked camera."""
 
 import json
+import subprocess
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -75,6 +76,9 @@ async def finish(hass, auth, gateway, device, options):
                     "capability": row.get("wakeCapability", "unknown"),
                     "direct": row.get("wakeDirect") is True,
                     "lan_signaling_capable": row.get("lanSignalingCapable") is True,
+                    "sd_low_power": row.get("sdLowPowerWake"),
+                    "sd_status_mqtt_capable": row.get("sdStatusMqttCapable") is True,
+                    "sd_status_lan_error_route": row.get("sdStatusLanErrorRoute", ""),
                     "sd_status_mqtt_dp": row.get("sdStatusMqttDp", ""),
                     "sd_status_http_dp": row.get("sdStatusHttpDp", ""),
                     "sd_status_lan_dp": row.get("sdStatusLanDp", ""),
@@ -123,7 +127,46 @@ def excerpt(backend, device, clip, position, cancel):
         )
         if not 12 <= path.stat().st_size <= 32 * 1024 * 1024:
             raise ValueError
-        return path.read_bytes()
+        return browser_clip(path)
+
+
+def browser_clip(path):
+    """The native muxer may put raw G.711 in MOV. Make the audio playable in browsers."""
+    target = path.with_name("player.mp4")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "mov",
+            "-i",
+            str(path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-t",
+            "60",
+            "-movflags",
+            "+faststart",
+            str(target),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=20,
+        check=True,
+    )
+    if not 1024 <= target.stat().st_size <= 32 * 1024 * 1024:
+        raise ValueError
+    return target.read_bytes()
 
 
 def request(data, device, operation, args, cancel):

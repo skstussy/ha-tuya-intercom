@@ -32,7 +32,7 @@ actions:
 
 ## Storage and motion gallery
 
-The gallery holds Home Assistant snapshots. Tuya's [memory card playback API](https://developer.tuya.com/en/docs/app-development/ipc-key-sample-sd-playback?id=Kdmyzlv497uqo) uses a separate camera connection to query recording dates, time ranges and clips. The standard controls for the tested 83225EPC provide storage status and recording settings only. Use Tuya Smart to browse the SD recordings.
+The gallery holds Home Assistant snapshots. [Recordings](#recordings) adds manual video clips and optional SD playback. The standard Tuya controls on the tested 83225EPC provide storage status and recording settings.
 
 Open **Recording & motion**. The card finds the built-in Tuya switches and selectors for the linked device, including renamed entities. Missing, disabled and inaccessible entities are hidden. Read-only or unavailable settings are disabled. The integration never formats the card.
 
@@ -41,7 +41,7 @@ Open **Recording & motion**. The card finds the built-in Tuya switches and selec
 3. Choose **Events** before turning on **Video recording**. [Tuya recording modes](https://developer.tuya.com/cn/docs/app-development/sdcard?id=Ka6nxw2eufia3) include event clips and continuous recording. Events can include button presses as well as motion. Some models expose a separate **Motion recording** switch. Check that changes stick. A device may expose a switch and still ignore a command.
 4. Walk past without ringing, then check **Playback** in Tuya Smart. **Recording enabled** indicates the reported switch state. Only playback confirms that a clip was saved.
 
-Tuya’s [SD playback interface](https://developer.tuya.com/en/docs/app-development/playback?id=Kceuhbunk1r9z) belongs to its camera SDK. The linked HA integration exposes no SD file list. Use Tuya Smart to view existing recordings.
+Tuya's [SD playback interface](https://developer.tuya.com/en/docs/app-development/playback?id=Kceuhbunk1r9z) uses a separate camera session. Close live view before opening the SD timeline.
 
 The **Motion gallery** heading shows whether automatic saving is on. **Last motion report** shows the latest fresh Tuya motion event seen during this session, even if saving was off or the photo failed. A ring uses a separate event.
 
@@ -50,6 +50,27 @@ In **Motion gallery**, an administrator can use **Take photo** to save one image
 - **Older** and **Newer** browse the latest 20 JPEGs, up to 512 KiB each. The timestamp is the time HA acquired the image.
 - Images stay in Home Assistant’s private storage across restarts. Users with camera and picture event access can see them. Protect backups that contain the gallery.
 - Capture defaults to off. Enable it again after upgrading from 0.3.2. From 0.3.3 onward, the choice survives restarts. Turning saving off keeps existing images. **Clear gallery** deletes the HA copies after confirmation. Removing the linked entry removes its gallery.
+
+## Recordings
+
+Both tabs require an administrator with access to the linked camera and doorbell event. The integration does not enable automatic recording. Only record where permitted.
+
+### HA clips
+
+1. Open **Live view** on a linked doorbell with a verified go2rtc stream. Tap **Record** in the picture. This captures the matched camera stream, including outdoor audio when available. It does not request your phone microphone. The doorbell microphone may pick up sound from its own speaker.
+2. Tap **Stop** to save. Ending the call or leaving the view also requests a stop. If the dashboard disconnects, the backend expires its recording lease after ten seconds. A very short recording may end before the first keyframe.
+3. Open **Recordings → HA clips**. Choose a clip, then **Open clip** to load the player and **Download MP4** link. No QR login is needed for HA clips.
+
+Each doorbell holds up to ten clips of up to 60 seconds and 32 MiB each. High bitrates can shorten a clip. At capacity, download and delete a clip to make room. Files live under Home Assistant’s private `.storage` directory and may be in backups. They survive a restart. Removing the linked entry removes its manual clips, snapshots and voicemail. Protect your backups and downloaded files.
+
+### SD card
+
+1. Check for an existing recording in Tuya Smart. A ready card can be empty when video recording is off.
+2. In **Settings → Devices & services → Tuya Intercom**, open the linked entry's **⋮ → Reconfigure**. Choose the account region and app, then scan the QR code in that app and approve sign-in. Submit after approval. Keep the QR private.
+3. This optional login grants a Tuya app session with account access. Setup reads the device inventory to match the linked doorbell. HA keeps the session and only the matched camera's key and connection details in its config entry. **Reconfigure → Disconnect SD access** removes that local authorization. Manage the app session in Tuya for account-side revocation.
+4. Close live view. Choose **Recordings → SD card**, select a date and tap **Load day**. Select a time range. Longer recordings have a start-position slider. Open up to one minute at a time and press Play or **Download MP4**. A temporary excerpt is removed after transfer or expiry. No SD files are deleted, formatted or copied automatically to HA clips.
+
+This experimental reader incorporates the MIT-licensed native engine from [Tuya Recordings](https://github.com/Wheemer/tuya-recordings) and its modified Tuya IPC P2P SDK. [License notices](../custom_components/tuya_intercom/sd_native/NOTICE.md) ship with Tuya Intercom. No second integration is required. Device support varies. A successful QR sign-in and SD status alone do not establish playback support. Some cameras allow one session at a time. If a read fails, close other viewers and try a short clip visible in Tuya Smart. Video codec support depends on the browser.
 
 ## Speaker announcements
 

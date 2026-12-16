@@ -33,6 +33,8 @@ On 0.4.0, phone Talk reached the door speaker. During passive listening, go2rtc 
 
 On 0.4.2, a physical press with the camera idle produced the normal dialing sound and a dashboard alert. The visitor heard phone Talk. The bridge received only one microphone packet during the call and returned to zero viewers after hang-up. Incoming sound through the alternate stream remains unverified.
 
+On 0.4.3, the owner heard outdoor sound through **Listen** without selecting the alternate audio route. The cause of earlier silence remains unknown. Simultaneous two-way audio, manual clips and native SD reads still require an on-device test.
+
 ## Report another model
 
 Use the device’s **Download diagnostics** action locally. For a public issue, type only the model, firmware if known, Home Assistant version, integration version and relevant field names from `status` and `function`. Include the results of the three physical tests above.

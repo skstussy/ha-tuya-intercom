@@ -22,6 +22,7 @@ from custom_components.tuya_intercom import (
     monitor,
     popup,
     recordings,
+    sd_access,
 )
 from custom_components.tuya_intercom.linked import LinkedRingSensor
 
@@ -182,6 +183,10 @@ async def check_video(hass):
             assert len(items) == n + 1
             part = await hass.async_add_executor_job(recordings.read_part, root, key, 0)
             assert part[4:8] == b"ftyp" and (b"mp4a" in part) == bool(pcm)
+        converted = await hass.async_add_executor_job(
+            sd_access.browser_clip, root / (key + ".mp4")
+        )
+        assert converted[4:8] == b"ftyp" and b"mp4a" in converted
 
 
 async def check_attendant(hass):
@@ -299,6 +304,13 @@ async def main():
         await check_audio(hass)
         await check_incoming(hass)
         await check_video(hass)
+        flow = config_flow.TuyaIntercomConfigFlow()
+        flow.hass = hass
+        flow._auth = Mock()
+        flow._qr = "synthetic"
+        qr = await flow.async_step_sd_scan()
+        assert qr["step_id"] == "sd_scan"
+        flow.async_remove()
         await check_attendant(hass)
         source = "event.front_door_doorbell_picture"
         hass.states.async_set(source, "unknown")

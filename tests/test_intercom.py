@@ -136,7 +136,10 @@ class RecordingTests(unittest.IsolatedAsyncioTestCase):
         backend.receive_clip.side_effect = lambda *args, **kwargs: args[5].write_bytes(
             b"0000ftypTEST"
         )
-        self.assertTrue(sd_access.excerpt(backend, "front", clip, 110, None))
+        with patch.object(
+            sd_access, "browser_clip", side_effect=lambda p: p.read_bytes()
+        ):
+            self.assertTrue(sd_access.excerpt(backend, "front", clip, 110, None))
         call = backend.receive_clip.call_args
         self.assertEqual(call.args[3:5], (110, 170))
         self.assertTrue(call.kwargs["encrypted"])

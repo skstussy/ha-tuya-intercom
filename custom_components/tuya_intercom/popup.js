@@ -324,11 +324,11 @@
     }
 
     updateStatus() {
+      const connected = /^(Live|WebRTC|Video only|Camera)/.test(this.playback || "");
       if (!this.recording && !this.saving) {
-        this.rec.disabled = !this.route?.stream || !this.route.allowed || !this.audioPeer || this.recFull;
+        this.rec.disabled = !this.route?.stream || !this.route.allowed || (!connected && !this.audioPeer) || this.recFull;
         if (this.recFull) this.rec.textContent = "Clips full";
       }
-      const connected = /^(Live|WebRTC|Video only|Camera)/.test(this.playback || "");
       const label = this.call?.live ? "In call" : this.call ? "Connecting microphone…" :
         connected ? "Connected" : (this.playback || "Connecting…");
       const detail = this.playback === "Live · WebRTC" ? " · WebRTC" :
@@ -1288,7 +1288,7 @@
               <img id="photo" alt="Doorbell snapshot" hidden>
               <div class="pair" id="browse" hidden><button id="older">Older</button><small id="taken"></small><button id="newer">Newer</button></div>
               <div class="pair"><button id="snapshot" hidden>Take photo</button><button hidden id="clear">Clear gallery</button></div>
-              <p>Home Assistant stores the latest 20 photos. See SD videos in Tuya Smart.</p>
+              <p>Home Assistant stores the latest 20 photos. Open Recordings for videos.</p>
             </section>
           </details>
           <details>
@@ -1494,7 +1494,7 @@
         "Motion alarm enables detection and may also send Tuya alerts.");
       text("recordTip", !ready ? "Check the SD card in Tuya Smart before enabling recording." :
         !get("record_switch") ? "Video recording controls are unavailable." :
-        mode === "1" ? "Event clips can include motion and rings. Check playback in Tuya Smart." :
+        mode === "1" ? "Event clips can include motion and rings. Check Recordings → SD card or Tuya Smart." :
         mode === "2" ? "Continuous mode saves video whenever recording is on." : "Check the recording mode in Tuya Smart.");
       const gb = kb => (kb / 1048576).toFixed(1) + " GiB";
       text("space", storage.total_kb ? gb(storage.free_kb) + " free of " + gb(storage.total_kb) : storage.state);

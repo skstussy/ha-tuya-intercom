@@ -52,6 +52,10 @@ Live view closes when hidden, on navigation, or after two minutes of inactivity.
 
 **Try Tuya audio** can request a separate audio feed through Home Assistant’s Tuya account when the WebRTC microphone stalls. Device support varies.
 
+## 0.5.0
+
+Record up to one minute to Home Assistant and play or download private clips. Optional QR authorization adds a native SD timeline for compatible doorbells. See [Recordings](intercom-card.md#recordings).
+
 ### Test coverage
 
 | Check | Evidence |

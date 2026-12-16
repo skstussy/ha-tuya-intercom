@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.4.3](docs/release.md)** adds **Try Tuya audio** for silent doorbells. It tests a separate incoming audio stream through the linked Tuya account. Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md). [Set up live view and talk](docs/live-view.md).
+**[Tuya Intercom 0.5.0](docs/release.md)** adds manual recording to private Home Assistant storage and an optional SD timeline. [Set up recording and playback](docs/intercom-card.md#recordings). Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md).
 
 ## Connect your existing doorbell
 
@@ -33,7 +33,8 @@ You can run this check with Home Assistant’s [built-in Tuya integration](https
 | Live video | Open the camera in Home Assistant and confirm it plays. The *Idle* state alone tells you little about playback. |
 | Doorbell activity | Check the **Doorbell picture** timestamp. Motion and message events can mean different things on different models. |
 | Ring sensor | Choose a pulse of 1–60 seconds. A second picture restarts the timer. Generic motion events are ignored. |
-| SD card and motion gallery | Read Tuya’s card status and optionally keep the latest 20 motion snapshots in HA. Use Tuya Smart for the original SD archive. |
+| Recordings | Save up to ten manual clips in HA. Browse compatible SD cards by day with a separate QR authorization inside Tuya Intercom. |
+| Motion gallery | Read Tuya’s storage status and optionally keep the latest 20 motion snapshots in HA. |
 | Doorbell speaker | Send local clips or TTS announcements through a compatible go2rtc audio return channel. |
 | Audio Sentinel | Opt in to local recognition of up to 60 sounds. Use `tuya_intercom_sound` events in automations. |
 | Answer and hang up | Optional cloud mode shows buttons only for recognized Boolean commands. The 83225EPC we inspected exposed neither command. |
