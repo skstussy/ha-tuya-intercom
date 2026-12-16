@@ -229,6 +229,19 @@ async def check_attendant(hass):
     peer.play.assert_awaited_once()
     assert peer.play.call_args.args[0] == b"\x90\x01" * 160
     assert output.playing is None and output.target is None
+    with patch.object(media_player, "talk_link") as connect:
+        connect.return_value.__aenter__.return_value = peer
+        await media_player.DoorSpeaker.async_play_media(
+            output,
+            "music",
+            "test",
+            via_talk=True,
+            expected_target=target,
+            require_delivery=True,
+            voice_volume=0.65,
+        )
+        assert peer.play.call_args.args[0] == b"\x8a\x02" * 160 + bytes(64000)
+        assert output.volume_level == 0.4
     speaker = AsyncMock()
     speaker.available = True
     speaker.playing = None
@@ -277,6 +290,16 @@ async def check_attendant(hass):
             platform="wyoming", disabled=False
         )
         await service.configure("test", "")
+        assert service.summary()["voice_percent"] == 65
+        await service.set_voice_percent(72)
+        saved = service.store.async_save.call_args.args[0]
+        restored = answer.Attendant(linked)
+        restored.store = AsyncMock()
+        restored.store.async_load.return_value = saved
+        await restored.setup()
+        assert restored.voice_percent == 72 and restored.pipeline == "test"
+        await restored.close()
+        await service.set_voice_percent(65)
         service.ring("sensor", "event.other", linked.camera)
         assert service.task is None
         service.ring("sensor", linked.source, linked.camera)
@@ -288,6 +311,7 @@ async def check_attendant(hass):
         await service.test_voice("test")
         speaker.async_play_media.assert_awaited_once()
         assert speaker.async_play_media.call_args.kwargs["via_talk"]
+        assert speaker.async_play_media.call_args.kwargs["voice_volume"] == 0.65
         linked.device_id = "door"
         linked.video = SimpleNamespace(
             sd_cache={"device_local_keys": {"door": "test"}}, closed=False
@@ -341,6 +365,7 @@ async def check_attendant(hass):
         assert tts_id.call_args.kwargs["options"] == {"voice": "test_voice"}
         assert tts_id.call_args.kwargs["cache"] is False
         assert speaker.async_play_media.call_args.kwargs["require_delivery"]
+        assert speaker.async_play_media.call_args.kwargs["voice_volume"] == 0.65
         assert len(service.messages) == 1 and service.messages[0]["wav"].startswith(
             "UklG"
         )

@@ -180,24 +180,27 @@ class DoorSpeaker(MediaPlayerEntity):
                 return
             if kwargs.get("via_talk"):
                 failure = "Unable to send voice through the WebRTC Talk channel"
-                if not self.volume_level:
+                level = kwargs.get("voice_volume", self.volume_level)
+                if not self.volume_level or not 0 < level <= 1:
                     raise ValueError
-                scaled = await self.hass.async_add_executor_job(
-                    scale_pcm, pcm, self.volume_level
-                )
+                scaled = await self.hass.async_add_executor_job(scale_pcm, pcm, level)
 
                 async def speak(peer):
                     if (
                         await self.resolve() != target
+                        or self.playing.is_set()
                         or self.door.talk_until > monotonic()
                     ):
                         raise ValueError
-                    self.door.silence_until = monotonic() + len(pcm) / (RATE * 2) + 4
+                    self.door.silence_until = monotonic() + len(pcm) / (RATE * 2) + 7
                     await peer.play(scaled, self.playing)
 
                 if peer := kwargs.get("talk_peer"):
                     await speak(peer)
                 else:
+                    # Continue sending silence before closing a standalone test.
+                    # Conversational prompts must leave room for the reply.
+                    scaled += bytes(RATE * 2 * 4)
                     async with talk_link(self.hass, target) as peer:
                         await speak(peer)
                 return

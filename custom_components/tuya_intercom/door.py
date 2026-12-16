@@ -450,6 +450,7 @@ def listen(hass, connection, msg):
                 "end",
                 "answer",
                 "test_voice",
+                "voice_volume",
                 "browser_voice",
                 "cast",
                 "end_cast",
@@ -480,6 +481,7 @@ def listen(hass, connection, msg):
         vol.Optional("position"): int,
         vol.Optional("seconds"): vol.In((10, 60)),
         vol.Optional("pipeline"): vol.All(str, vol.Length(max=128)),
+        vol.Optional("voice_percent"): vol.All(int, vol.Range(min=1, max=100)),
         vol.Optional("message"): vol.All(str, vol.Length(max=180)),
         vol.Optional("chime"): bool,
         vol.Optional("delivery"): vol.All(str, vol.Length(max=160)),
@@ -543,6 +545,9 @@ async def door_command(hass, connection, msg):
                 await door.feedback.pickup(connection, token, can_test)
             return
         if action == "talk":
+            if door.cast_until > monotonic():
+                connection.send_error(msg["id"], "busy", "Announcement in progress")
+                return
             if door.talk_until > monotonic() and door.talk_owner is not connection:
                 connection.send_error(msg["id"], "busy", "Talk in use")
                 return
@@ -641,6 +646,12 @@ async def door_command(hass, connection, msg):
         return
     if action == "bridge_status":
         state = {"state": "unknown"}
+        if (
+            door.audio_task
+            and door.audio_task.cancelling()
+            and not door.audio_task.done()
+        ):
+            state["audio_closing"] = True
         device = linked_device_id(hass, entity)
         if device and check(entity, POLICY_CONTROL):
             await discover(hass, device, status=state)
@@ -743,9 +754,9 @@ async def door_command(hass, connection, msg):
         return
     if action == "delete_mail":
         await door.attendant.delete(msg.get("timestamp"))
-    elif action in ("answer", "test_voice"):
+    elif action in ("answer", "test_voice", "voice_volume"):
         pipeline = msg.get("pipeline", "")
-        if (pipeline or action == "test_voice") and (
+        if (pipeline or action in ("test_voice", "voice_volume")) and (
             not check(entity, POLICY_CONTROL)
             or not door.speaker
             or not check(door.speaker.entity_id, POLICY_CONTROL)
@@ -756,7 +767,9 @@ async def door_command(hass, connection, msg):
             )
             return
         try:
-            if action == "test_voice":
+            if action == "voice_volume":
+                await door.attendant.set_voice_percent(msg.get("voice_percent"))
+            elif action == "test_voice":
                 await door.attendant.test_voice(pipeline)
             else:
                 await door.attendant.configure(

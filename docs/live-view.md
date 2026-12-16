@@ -41,7 +41,7 @@ entity: camera.front_door
 
 The blue **Outside** bars measure incoming sound before the local volume adjustment. The pink **Mic** bars measure your own microphone during Talk. Neither meter confirms what the other person can hear. The bars need an accessible audio stream and a browser with Web Audio support. Reduced motion hides the animations.
 
-The **Outside** slider starts at 100% for each new view. It affects only that screen, including Direct audio. If the browser cannot control playback volume, use the device volume buttons. The **Speaker** control under **Intercom controls** adjusts announcements played at the door.
+The **Outside** slider starts at 100% for each new view. It affects only that screen, including Direct audio. If the browser cannot control playback volume, use the device volume buttons. Use **Intercom controls → Answering service → Voice volume** for voice messages and automatic replies. Use **Speaker → Chimes & media** for other playback at the door.
 
 ## Set up talk
 

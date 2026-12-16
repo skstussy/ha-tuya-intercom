@@ -14,6 +14,39 @@
   };
   let active, connection, unsubscribe;
   let broadcast;
+  // A closed browser peer can remain on go2rtc briefly. Coordinate the next
+  // request on this dashboard without interrupting another viewer.
+  const closing = new Map();
+  const backendTests = new Set();
+  const releasing = new Map();
+  function releaseSpeaker(camera, action) {
+    const pending = Promise.all([releasing.get(camera), command(camera,action).catch(() => {})]);
+    releasing.set(camera, pending);
+    pending.then(() => { if (releasing.get(camera) === pending) releasing.delete(camera); });
+  }
+  function markClosing(camera) {
+    const token = {until:Date.now()+10000};
+    closing.set(camera, token);
+    setTimeout(() => { if (closing.get(camera) === token) closing.delete(camera); }, 10000);
+  }
+  async function waitForRelease(camera, valid) {
+    const token = closing.get(camera);
+    if (!token) return;
+    while (valid() && token === closing.get(camera) && Date.now() < token.until) {
+      let state;
+      try { state = await command(camera,"bridge_status"); } catch { break; }
+      if (!state?.audio_closing && state?.state !== "active") break;
+      // Other dashboards may intentionally keep their previews open.
+      if (!state.audio_closing && state.viewers > 0 && token.until - Date.now() < 7000) break;
+      await new Promise(resolve => setTimeout(resolve,350));
+    }
+    if (valid() && closing.get(camera) === token) closing.delete(camera);
+  }
+  function releaseSender(preview, sender) {
+    preview.detached = sender.replaceTrack(null).catch(() => {
+      if (preview.sender === sender) preview.sender = null;
+    });
+  }
   const idleLimit = 120000;
   const sdFailure = error => ({
     sd_busy: "The camera is busy. Wait a moment before trying again.",
@@ -466,13 +499,21 @@
       this.muted = true;
     }
 
-    open(camera, listen) {
+    async open(camera, listen) {
       this.camera = camera;
       this.path = viewPath();
       this.expires = Date.now() + idleLimit;
       this.muted = !listen;
       if (listen) this.prepareOutput();
       this.heading.textContent = current().states[camera].attributes.friendly_name || camera;
+      if (closing.has(camera)) {
+        this.playback = "Releasing previous connection…";
+        this.listen.disabled = this.talk.disabled = true;
+        this.updateStatus();
+        const valid = () => this.isConnected && !document.hidden && active === this;
+        await waitForRelease(camera, valid);
+        if (!valid()) return;
+      }
       this.load();
       this.tick();
       const owner = connection;
@@ -1202,6 +1243,9 @@
         })[error?.name] || "Talk connection failed. Check the doorbell audio stream.";
       };
       try {
+        if (releasing.has(this.camera)) await releasing.get(this.camera);
+        if (this.preview?.detached) await this.preview.detached;
+        if (session.signal.aborted) return;
         await command(this.camera, "talk");
         if (session.signal.aborted) return;
         const renew = setInterval(() => command(this.camera, "talk").catch(fail), 5000);
@@ -1230,7 +1274,7 @@
           // Detach even if Cancel arrives while replaceTrack is in flight. The
           // browser queues sender operations in order and abort stops capture.
           session.signal.addEventListener("abort", () => {
-            sender.replaceTrack(null).catch(() => {});
+            releaseSender(preview, sender);
           }, {once:true});
           try {
             await sender.replaceTrack(track);
@@ -1280,7 +1324,7 @@
       if (!call) return;
       this.call = null;
       call.abort();
-      if (current()?.connection === call.owner) command(this.camera, "end").catch(() => {});
+      if (current()?.connection === call.owner) releaseSpeaker(this.camera, "end");
       if (call.native) {
         this.player?.microphoneTrack?.stop();
         this.releasePlayer();
@@ -1303,6 +1347,7 @@
 
     disconnectedCallback() {
       const checkBridge = this.canCheck && this.route?.stream && !document.hidden && this.path === viewPath();
+      if (this.preview?.peer || this.remote || this.alternate?.direct) markClosing(this.camera);
       this.stopRecording();
       this.stopAudio();
       this.stop();
@@ -1365,6 +1410,11 @@
 
   function openInline(camera, slot, listen, report) {
     if (document.hidden || !slot.isConnected || !current()?.states?.[camera] || !camera.startsWith("camera.") || !dashboard(current())) return;
+    if (!report && backendTests.has(camera)) {
+      for (const card of cards) if (card.camera === camera)
+        card.$("bridgeNote").textContent = "Wait for the Home Assistant voice test to finish.";
+      return;
+    }
     clearCall(camera, "Opened", pending.get(camera)?.slot === slot);
     if (active?.camera === camera && active.parentNode === slot) return;
     broadcast?.abort();
@@ -1597,7 +1647,8 @@
           #labels{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));max-height:172px;overflow:auto;width:100%}
           label{display:flex;gap:6px;align-items:center}
           #player label{width:100%;flex-wrap:wrap}
-          #level{flex:1;min-width:90px;accent-color:var(--primary-color)}
+          #level,#voiceLevel{flex:1;min-width:90px;accent-color:var(--primary-color)}
+          #answering .voiceLevel{display:flex;flex-wrap:wrap}
           #levelValue{font-variant-numeric:tabular-nums}
           #labels input{min-height:22px}
           #announceText{flex:1;min-width:140px}
@@ -1691,7 +1742,7 @@
               <section id="player" hidden>
                 <button id="chime">Test chime</button><button id="castChime" hidden>WebRTC chime</button><button id="halt">Stop</button>
                 <p id="chimeState" role="status"></p>
-                <label>Announcement volume <output id="levelValue" for="level"></output><input id="level" type="range" min="0" max="100" value="40"></label>
+                <label>Chimes &amp; media <output id="levelValue" for="level"></output><input id="level" type="range" min="0" max="100" value="40"></label>
                 <select id="voice" aria-label="Text to speech provider"></select>
                 <input id="announceText" maxlength="200" placeholder="Announcement" aria-label="Announcement">
                 <button id="announce">Announce</button>
@@ -1704,6 +1755,9 @@
             <section>
               <p id="answerInfo" role="status"></p>
               <label>Local voice pipeline<select id="pipeline"></select></label>
+              <label class="voiceLevel">Voice volume <output id="voicePercent" for="voiceLevel"></output>
+                <input type="range" id="voiceLevel" min="1" max="100" value="65">
+              </label>
               <p>Preview plays on this device only. Test voice plays outside through Live view when open, or through Home Assistant when closed.</p>
               <div class="pair"><button id="previewVoice">Preview here</button><button id="voiceTest">Test voice at door</button></div>
               <p id="sampleState" role="status"></p>
@@ -1834,18 +1888,35 @@
       };
       el("answerOff").onclick = () => this.fetch("answer", {enabled:false, delivery:this.data.answer.delivery});
       el("previewVoice").onclick = () => this.previewVoice();
+      el("voiceLevel").oninput = e => { el("voicePercent").value = e.target.value + "%"; };
+      el("voiceLevel").onchange = async e => {
+        if (this.pendingAction) return;
+        const level = +e.target.value;
+        e.target.blur();
+        await this.fetch("voice_volume", {voice_percent:level});
+      };
+      const confirmSend = text => {
+        const call = active?.camera === this.camera && active.call;
+        if (call && (!call.live || !call.preview?.sender)) {
+          el("answerError").textContent = "Stop talking before sending on this connection.";
+          return false;
+        }
+        if (!window.confirm(call ? text + " Your microphone will stop. Tap Talk again afterward to speak." : text)) return false;
+        if (call) active.stop();
+        return true;
+      };
       el("voiceTest").onclick = () => {
         if (this.cast) return this.cast.abort();
-        if (window.confirm("Play a short voice test at the door using the current speaker volume?")) {
+        if (confirmSend("Play a short voice test at the door at " + el("voiceLevel").value + "%?")) {
           el("answerError").textContent = "";
           el("castState").textContent = "";
           if (active?.camera === this.camera) return this.speak(false, true);
-          this.fetch("test_voice", {pipeline:el("pipeline").value});
+          this.testAtDoor();
         }
       };
       el("cast").onclick = () => {
         if (this.cast) return this.cast.abort();
-        if (window.confirm("Send this voice message or test to the doorbell at the current speaker volume?")) this.speak();
+        if (confirmSend("Send this voice message or test to the doorbell at " + el("voiceLevel").value + "%?")) this.speak();
       };
       el("mailList").onchange = () => this.dropAudio();
       el("answering").ontoggle = () => {
@@ -1876,7 +1947,7 @@
       el("level").onchange = e => this.service("media_player", "volume_set", { volume_level: +e.target.value / 100 });
       el("castChime").onclick = () => {
         if (this.cast) return this.cast.abort();
-        if (window.confirm("Play one short chime through WebRTC at the current door speaker volume?")) this.speak(true);
+        if (confirmSend("Play one short chime through WebRTC at the current chime volume?")) this.speak(true);
       };
       el("halt").onclick = () => this.cast ? this.cast.abort() : this.service("media_player", "media_stop");
       el("announce").onclick = () => {
@@ -2018,10 +2089,38 @@
         }
       }
     }
+    async testAtDoor() {
+      const camera = this.camera, owner = current()?.connection, el = this.$;
+      if (backendTests.has(camera) || this.pendingAction || broadcast) return;
+      const pipeline = el("pipeline").value;
+      backendTests.add(camera);
+      const valid = () => this.isConnected && camera === this.camera && owner === current()?.connection &&
+        !document.hidden && !active && !broadcast && el("pipeline").value === pipeline;
+      try {
+        el("voiceTest").disabled = true;
+        if (releasing.has(camera)) await releasing.get(camera);
+        if (closing.has(camera)) {
+          el("sampleState").textContent = "Waiting for the previous connection to close…";
+          await waitForRelease(camera, valid);
+        }
+        if (!valid()) {
+          el("sampleState").textContent = "Test cancelled.";
+          return;
+        }
+        await this.fetch("test_voice", {pipeline});
+        markClosing(camera);
+      } finally {
+        backendTests.delete(camera);
+        if (this.isConnected && camera === this.camera) {
+          el("bridgeNote").textContent = "";
+          if (this.data) this.answering(this.data);
+        }
+      }
+    }
     async previewVoice() {
       if (this.cast?.previewOnly) return this.cast.abort();
       const el = this.$, pipeline = el("pipeline").value, status = el("sampleState");
-      if (!pipeline || document.hidden || broadcast || active?.call || this.pendingAction === "test_voice") return;
+      if (!pipeline || document.hidden || broadcast || active?.call || backendTests.has(this.camera)) return;
       const session = this.cast = broadcast = new AbortController();
       session.path = viewPath();
       session.previewOnly = true;
@@ -2039,10 +2138,11 @@
         context?.close().catch(() => {});
         this.cast = broadcast = null;
         el("previewVoice").textContent = "Preview here";
-        el("voiceTest").disabled = false;
+        if (this.data) this.answering(this.data);
         status.textContent = session.result || "Preview stopped.";
       }, {once:true});
       el("previewVoice").textContent = "Stop preview";
+      el("voiceLevel").disabled = true;
       el("voiceTest").disabled = true;
       el("answerError").textContent = el("castState").textContent = "";
       status.textContent = "Preparing local preview…";
@@ -2069,7 +2169,7 @@
       const el = this.$, camera = this.camera, owner = current()?.connection;
       const pipeline = el("pipeline").value;
       const status = el(chime ? "chimeState" : test ? "sampleState" : "castState");
-      if ((!chime && !pipeline) || document.hidden || broadcast || active?.call) {
+      if ((!chime && !pipeline) || document.hidden || broadcast || active?.call || backendTests.has(camera)) {
         status.textContent = "Finish any active call first.";
         return;
       }
@@ -2078,7 +2178,7 @@
       const sender = preview?.sender;
       const ready = () => view === active && view.isConnected && !view.call &&
         view.preview === preview && sender?.replaceTrack && preview.sender === sender &&
-        !preview.signal.aborted && preview.peer.connectionState === "connected" && !sender.track;
+        !preview.signal.aborted && preview.peer.connectionState === "connected";
       if (view && !ready()) {
         status.textContent = "Live view needs a connected WebRTC Talk channel. Wait for video or close Live view to test.";
         return;
@@ -2100,19 +2200,21 @@
         clearInterval(renew);
         clearTimeout(finish);
         clearTimeout(baseline);
-        if (attached) sender.replaceTrack(null).catch(() => {});
+        if (attached) releaseSender(preview, sender);
+        if (!view && session.connected) markClosing(camera);
         destination?.stream.getTracks().forEach(track => track.stop());
         source?.disconnect();
         context?.close().catch(() => {});
-        if (reserved && current()?.connection === owner) command(camera, "end_cast").catch(() => {});
+        if (reserved && current()?.connection === owner) releaseSpeaker(camera, "end_cast");
         this.cast = broadcast = null;
-        el("previewVoice").disabled = !el("pipeline").value || !window.AudioContext;
+        if (this.data) this.answering(this.data);
         el("voiceTest").textContent = "Test voice at door";
         el("cast").textContent = "Speak via WebRTC";
         el("castChime").textContent = "WebRTC chime";
         status.textContent = session.result || "Stopped";
       }, {once:true});
       el("cast").textContent = "Stop sending";
+      el("voiceLevel").disabled = true;
       el("previewVoice").disabled = true;
       el("voiceTest").textContent = "Stop sending";
       el("castChime").textContent = "Stop sending";
@@ -2121,6 +2223,18 @@
         context = new AudioContext();
         await context.resume();
         if (signal.aborted) return;
+        if (releasing.has(camera)) await releasing.get(camera);
+        if (signal.aborted) return;
+        if (view) {
+          await preview.detached;
+          if (!ready() || sender.track) return fail();
+        } else if (closing.has(camera)) {
+          status.textContent = "Waiting for the previous connection to close…";
+          await waitForRelease(camera, () => !signal.aborted);
+          if (signal.aborted) return;
+          status.textContent = "Preparing audio…";
+        }
+        if (signal.aborted || document.hidden || owner !== current()?.connection) return fail();
         const route = await routeFor(camera);
         if (!route.allowed || !route.stream || signal.aborted) return fail();
         const clip = await command(camera, "browser_voice", chime ? {chime:true} : {pipeline, message:test ? "" : el("castText").value.trim()});
@@ -2136,6 +2250,12 @@
         renew = setInterval(() => command(camera, "cast").catch(fail), 2000);
         destination = context.createMediaStreamDestination();
         try { destination.channelCount = 1; } catch { /* Some browsers fix the Web Audio channel count. */ }
+        // Once a buffer ends Chrome can stop feeding the track altogether.
+        // Clock the sender through startup and the tail until context.close().
+        const silence = context.createConstantSource();
+        silence.offset.value = 0;
+        silence.connect(destination);
+        silence.start();
         const [voiceTrack] = destination.stream.getAudioTracks();
         if ("contentHint" in voiceTrack) voiceTrack.contentHint = "speech";
         source = context.createBufferSource();
@@ -2144,24 +2264,25 @@
         status.textContent = "Connecting to the door…";
         const play = (_stream, _track, peer) => {
           if (signal.aborted || document.hidden || !this.isConnected || context.state !== "running") return fail();
+          session.connected = true;
           // Keep startup silence and the long drain out of packet measurements.
           let before;
           baseline = setTimeout(() => { before = announcementReport(camera, peer); }, 950);
           source.onended = () => {
             if (signal.aborted) return;
-            status.textContent = "Checking outgoing audio…";
+            status.textContent = "Finishing speaker playback…";
             clearTimeout(baseline);
             const report = before ? Promise.all([before, announcementReport(camera, peer)]) : null;
             finish = setTimeout(async () => {
               const result = report ? announcementResult(...await report) : "Audio counts unavailable";
               complete(label + " · " + result);
-            }, view ? 600 : 4000);
+            }, 4000);
           };
           status.textContent = view ? "Sending through Live view…" : chime ? "Sending chime over WebRTC…" : "Sending voice over WebRTC…";
           source.start(context.currentTime + 1);
         };
         if (view) {
-          if (!ready() || view.route?.stream !== latest.stream || owner !== current()?.connection) return fail();
+          if (!ready() || sender.track || view.route?.stream !== latest.stream || owner !== current()?.connection) return fail();
           attached = true;
           await sender.replaceTrack(voiceTrack);
           play(null, voiceTrack, preview.peer);
@@ -2228,9 +2349,14 @@
         enabled ? status : "Check the doorbell speaker before enabling automatic replies.";
       el("answerSave").textContent = enabled ? "Save changes" : "Enable";
       el("answerSave").disabled = !available;
-      el("voiceTest").disabled = !available || !!this.cast?.previewOnly;
-      el("previewVoice").disabled = !this.cast?.previewOnly && (!voice.value || !window.AudioContext || !!this.cast);
-      el("cast").disabled = !this.cast && (!available || !window.AudioContext);
+      const busy = backendTests.has(this.camera) || this.pendingAction === "voice_volume";
+      if (this.shadowRoot.activeElement !== el("voiceLevel") && Number.isInteger(service.voice_percent))
+        el("voiceLevel").value = service.voice_percent;
+      el("voicePercent").value = el("voiceLevel").value + "%";
+      el("voiceLevel").disabled = !!this.pendingAction || !!this.cast || busy;
+      el("voiceTest").disabled = !available || !!this.cast?.previewOnly || busy;
+      el("previewVoice").disabled = !this.cast?.previewOnly && (!voice.value || !window.AudioContext || !!this.cast || busy);
+      el("cast").disabled = !this.cast && (!available || !window.AudioContext || busy);
       el("answerOff").hidden = !enabled;
       el("mailCount").textContent = messages.length + " of 10";
       el("mailbox").hidden = !messages.length;
@@ -2278,7 +2404,8 @@
         let status;
         try { status = await command(this.camera,"bridge_status"); } catch {}
         if (!valid()) return;
-        if (status?.state === "closed") {
+        if (status?.state === "closed" && !status.audio_closing) {
+          closing.delete(this.camera);
           note.textContent = "go2rtc stream closed." + hint;
           return;
         }
@@ -2518,6 +2645,10 @@
           el("voiceTest").disabled = true;
           el("sampleState").textContent = "Sending from Home Assistant…";
         }
+        if (action === "voice_volume") {
+          el("voiceLevel").disabled = el("voiceTest").disabled = el("cast").disabled = el("previewVoice").disabled = true;
+          el("answerError").textContent = "";
+        }
         for (const id of ["snapshot","capture","clear"]) el(id).disabled = true;
         if (action === "snapshot") el("photosInfo").textContent = "Taking photo…";
       }
@@ -2676,6 +2807,8 @@
           el("sampleState").textContent = "";
           if (this.data) this.answering(this.data);
           el("answerError").textContent = "Voice test failed. Check the local pipeline, speaker volume and go2rtc playback.";
+        } else if (action === "voice_volume") {
+          el("answerError").textContent = "Voice volume could not be saved.";
         } else if (action === "phone") {
           el("phoneInfo").textContent = "Could not save. Check dashboard path and phone registration.";
         } else if (["check_pickup","call_status","arm_pickup"].includes(action)) {
@@ -2690,7 +2823,10 @@
         if (action !== "status" && this.version === version) {
           this.pendingAction = null;
           for (const id of ["snapshot","capture","clear"]) el(id).disabled = false;
-          if (this.data) this.settings();
+          if (this.data) {
+            this.settings();
+            this.answering(this.data);
+          }
         }
       }
     }

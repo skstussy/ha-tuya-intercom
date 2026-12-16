@@ -1,13 +1,13 @@
-# Tuya Intercom 0.6.1
+# Tuya Intercom 0.6.2
 
-## Check your voice assistant indoors
+## Switch between Talk and Jarvis
 
-In **Intercom controls → Answering service**, choose **Preview here**. The fixed voice sample plays only on the device you are using. Leave Live view closed. The card shows the duration and peak level. A silent sample is flagged before the browser can send it outside.
+With Live view open on a compatible WebRTC connection, **Test voice at door** and **Speak via WebRTC** reuse the Talk channel. If Talk is active, confirming the prompt stops your microphone. Video and Listen stay on. Tap **Talk** to speak again or interrupt the announcement.
 
-**Speaker → Announcement volume** shows the percentage applied to announcements. Your phone microphone, Live view listening volume and the hardware speaker setting are independent.
+Let **Finishing speaker playback** clear before ending a test. The sender allows four extra seconds for delayed playback. Reopening Live view or starting another test can take a few seconds while the previous connection closes.
 
-## Check the outgoing audio
+## Voice volume starts at 65%
 
-When you choose to send a WebRTC announcement or use **Test voice at door** with Live view open, the card checks browser audio packets and the go2rtc audio sender when available. These measurements cannot confirm the physical speaker was audible.
+After updating, restart Home Assistant Core once and refresh the dashboard. Under **Intercom controls → Answering service**, check **Voice volume** before using automatic replies. This new setting starts at 65% even on existing installations. Changes save automatically per doorbell. Talk and listening levels stay unchanged. Setting **Speaker → Chimes & media** to zero still mutes Jarvis.
 
-Restart Home Assistant Core once after updating, then refresh the dashboard. No new QR login or changes to your pipeline are needed. [Indoor test guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.6.1/docs/answering.md#test-from-indoors)
+Use **Preview here** to check the voice privately. Outgoing packet counts cannot confirm what is audible at the door. [Voice test guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.6.2/docs/answering.md#test-from-indoors)

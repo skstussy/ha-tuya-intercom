@@ -116,7 +116,7 @@ This experimental reader incorporates the MIT-licensed native engine from [Tuya 
 
 **Tuya Intercom Speaker** is a Home Assistant media player. It requires a matching direct Tuya source on the WebRTC Camera server, go2rtc with the [FFmpeg playback endpoint](https://github.com/AlexxIT/go2rtc/blob/master/internal/ffmpeg/api.go), FFmpeg and a compatible camera audio return channel. The server must reach Home Assistant’s internal URL. A matching source allows a test but cannot confirm audible output.
 
-1. Start with low volume. **Test chime** sends a short sound to the physical doorbell. Have someone confirm they heard it.
+1. Start with a low **Chimes & media** level. Setting it to zero also silences the answering service. Adjust Jarvis separately under **Answering service → Voice volume**. **Test chime** sends a short sound to the physical doorbell. Have someone confirm they heard it.
 2. To speak text, choose a TTS provider, type a message and select **Announce**. Use a local provider for local speech generation.
 3. **Stop** interrupts playback. A live talk session takes priority. The player handles one clip at a time and rejects additional playback while busy.
 

@@ -294,11 +294,26 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   field("snapshot").click();
   await settle();
   check(actions.includes("snapshot") && !fixture.saving, "manual capture is separate");
-  fixture.answer = {status:"Off", pipeline:"", delivery:"", choices: {a:"Local · Test",b:"Local · Jarvis"}, messages:[{time:123,seconds:8}]};
+  fixture.answer = {status:"Off", pipeline:"", delivery:"", voice_percent:65, choices: {a:"Local · Test",b:"Local · Jarvis"}, messages:[{time:123,seconds:8}]};
   fixture.speaker = "media_player.door";
   hass.states[fixture.speaker] = {state:"idle",attributes:{volume_level:.4}};
   await card.fetch();
   check(!field("answering").hidden && field("pipeline").value === "b" && !field("answerSave").disabled, "Jarvis selection without enabling");
+  check(field("voicePercent").value==="65%" && field("level").value==="40", "independent voice volume");
+  let savedVoice;
+  const beforeLevel = hass.callWS;
+  hass.callWS = async msg => {
+    if (msg.action!=="voice_volume") return beforeLevel(msg);
+    savedVoice = msg.voice_percent;
+    return {...fixture,answer:{...fixture.answer,voice_percent:savedVoice}};
+  };
+  field("voiceLevel").value=72;
+  field("voiceLevel").dispatchEvent(new Event("input"));
+  field("voiceLevel").dispatchEvent(new Event("change"));
+  await settle();
+  check(savedVoice===72 && field("voicePercent").value==="72%" && !field("voiceLevel").disabled &&
+    field("level").value==="40", "voice volume saves independently");
+  hass.callWS = beforeLevel;
   check(!field("mailbox").hidden && !field("mailAudio").hasAttribute("src"), "mailbox loads no private audio automatically");
   check(!actions.includes("answer") && !actions.includes("mail"), "explicit consent only");
   fixture.admin = false;
@@ -592,6 +607,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
     async close() {}
     async decodeAudioData() { return {duration:1.5,getChannelData:()=>[0,silent ? 0 : -0.5]}; }
     createMediaStreamDestination() { return {stream:{getTracks:()=>[synthetic],getAudioTracks:()=>[synthetic]}}; }
+    createConstantSource() { return {offset:{},connect(){},start(){}}; }
     createBufferSource() { return voiceSample = {connect(node){localOutput=node;}, disconnect(){}, start(){sent=true;}}; }
   };
   hass.callWS = async msg => {

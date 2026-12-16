@@ -22,6 +22,7 @@ from .replies import GREETING, NOTICE, OFFER, reply
 
 WAIT = 20
 RETURN_WAIT = 4
+DEFAULT_VOICE_PERCENT = 65
 LIMIT = 10
 
 
@@ -98,6 +99,7 @@ class Attendant:
         self.lock = asyncio.Lock()
         self.messages = []
         self.pipeline = ""
+        self.voice_percent = DEFAULT_VOICE_PERCENT
         self.delivery = ""
         self.status = "Off"
         self.task = None
@@ -113,6 +115,10 @@ class Attendant:
         saved = await self.store.async_load() or {}
         self.messages = saved.get("messages", [])[:LIMIT]
         self.pipeline = saved.get("pipeline", "")
+        level = saved.get("voice_percent")
+        self.voice_percent = (
+            level if type(level) is int and 1 <= level <= 100 else DEFAULT_VOICE_PERCENT
+        )
         self.delivery = saved.get("delivery", "")
         self.status = "Ready" if self.pipeline else "Off"
         self.cancel_listener = async_dispatcher_connect(self.hass, SIGNAL, self.ring)
@@ -130,6 +136,7 @@ class Attendant:
                 for pid, pipe in voices(self.hass).items()
             },
             "pipeline": self.pipeline,
+            "voice_percent": self.voice_percent,
             "delivery": self.delivery,
             "status": self.status,
             "messages": [
@@ -137,11 +144,26 @@ class Attendant:
             ],
         }
 
-    async def write(self, pipeline, delivery, messages):
+    async def write(self, pipeline, delivery, messages, *, voice_percent=None):
+        level = self.voice_percent if voice_percent is None else voice_percent
         await self.store.async_save(
-            {"messages": messages, "pipeline": pipeline, "delivery": delivery}
+            {
+                "messages": messages,
+                "pipeline": pipeline,
+                "delivery": delivery,
+                "voice_percent": level,
+            }
         )
+        self.voice_percent = level
         self.pipeline, self.delivery, self.messages = pipeline, delivery, messages
+
+    async def set_voice_percent(self, level):
+        if type(level) is not int or not 1 <= level <= 100:
+            raise ValueError
+        async with self.lock:
+            await self.write(
+                self.pipeline, self.delivery, self.messages, voice_percent=level
+            )
 
     async def configure(self, pipeline, delivery):
         if pipeline and (
@@ -373,7 +395,12 @@ class Attendant:
             raise ValueError
         media = self.prompt(pipe, "Hello. This is a doorbell speaker test.")
         await speaker.async_play_media(
-            "music", media, require_delivery=True, expected_target=target, via_talk=True
+            "music",
+            media,
+            require_delivery=True,
+            expected_target=target,
+            via_talk=True,
+            voice_volume=self.voice_percent / 100,
         )
 
     async def browser_voice(self, pipeline, message, *, chime=False):
@@ -392,7 +419,7 @@ class Attendant:
             )
         pcm = await speaker.load(prompt)
         wav = await self.hass.async_add_executor_job(
-            clip_wave, pcm, speaker.volume_level
+            clip_wave, pcm, speaker.volume_level if chime else self.voice_percent / 100
         )
         return base64.b64encode(wav).decode("ascii")
 
@@ -411,6 +438,7 @@ class Attendant:
                 require_delivery=True,
                 expected_target=self.target,
                 via_talk=True,
+                voice_volume=self.voice_percent / 100,
                 talk_peer=self.peer,
             )
         finally:
