@@ -524,6 +524,9 @@
         await waitForRelease(camera, valid);
         if (!valid()) return;
       }
+      this.nextViewLease = Date.now() + 6500;
+      await command(camera, "view").catch(() => {});
+      if (!this.isConnected || active !== this || document.hidden) return;
       this.load();
       this.tick();
       const owner = connection;
@@ -552,6 +555,10 @@
       if (!this.isConnected) return;
       const seconds = Math.ceil((this.expires - Date.now()) / 1000);
       if (seconds <= 0) return this.dismiss();
+      if (!document.hidden && Date.now() >= this.nextViewLease) {
+        this.nextViewLease = Date.now() + 6500;
+        command(this.camera, "view").catch(() => {});
+      }
       this.idleWarning.hidden = seconds > 15;
       if (seconds <= 15) this.remaining.textContent = "Closing in " + seconds + "s";
       this.updateStatus();
@@ -1601,10 +1608,14 @@
     connection = hass?.connection;
     if (!connection) return;
     const owner = connection;
-    owner.subscribeMessage(({ camera, sensor, detection, ring, picked_up }) => {
+    owner.subscribeMessage(({ camera, sensor, detection, levels, ring, picked_up }) => {
       const latest = current();
       if (latest?.connection !== owner || !dashboard(latest) || !latest.states?.[camera]) return;
-      if (detection !== undefined) {
+      if (levels !== undefined) {
+        if (!document.hidden) for (const card of cards)
+          if (card.camera === camera && card.data?.admin && card.data.monitoring)
+            card.meter(levels);
+      } else if (detection !== undefined) {
         for (const badge of captions) badge.update(camera, detection);
       } else if (picked_up) {
         const report = lastRings.get(camera);
@@ -1617,7 +1628,7 @@
         broadcast?.abort();
         announce(camera, sensor, null, ring);
       }
-    }, { type: "tuya_intercom/subscribe", audio: true, calls: true }).then(remove => {
+    }, { type: "tuya_intercom/subscribe", audio: true, calls: true, levels: true }).then(remove => {
       if (owner === connection) unsubscribe = remove;
       else remove();
     }).catch(() => {
@@ -1767,6 +1778,17 @@
           #answering .voiceLevel{display:flex;flex-wrap:wrap}
           #levelValue{font-variant-numeric:tabular-nums}
           #labels input{min-height:22px}
+          #soundStats{width:100%;padding:12px;box-sizing:border-box;background:var(--secondary-background-color,#eef2f6);border-radius:14px}
+          #soundStats .bar{font-size:13px;font-variant-numeric:tabular-nums}
+          #soundMeter{display:flex;align-items:end;gap:5px;height:38px;margin:10px 0}
+          #soundMeter i{flex:1;height:100%;transform-origin:bottom;transform:scaleY(.06);
+            background:linear-gradient(#59dcbe,#0586aa);border-radius:4px}
+          @media(prefers-reduced-motion:no-preference){#soundMeter i{transition:transform .24s ease-out}}
+          #soundHistory{padding:0;margin:4px 0 0;list-style:none;max-height:155px;overflow:auto}
+          #soundHistory li{display:grid;grid-template-columns:1fr auto auto;gap:12px;border-top:1px solid var(--line);
+            padding:7px 0;align-items:center;font-size:13px;font-variant-numeric:tabular-nums;text-transform:capitalize}
+          #soundHistory time,#soundStats small{color:var(--soft)}
+          #soundStats small{display:block;line-height:1.5}
           #announceText{flex:1;min-width:140px}
           #answering label{display:grid;width:100%;font-size:13px;font-weight:600;min-width:0}
           #answering :is(input,select,audio){width:100%;min-width:0;font-weight:400}
@@ -1912,10 +1934,19 @@
           <details>
             <summary><ha-icon icon="mdi:waveform"></ha-icon>Audio Sentinel<span id="sentinel"></span></summary>
             <section>
+              <div id="soundStats" hidden>
+                <div class="bar"><b id="soundCount"></b><span id="soundFrames"></span></div>
+                <div id="soundMeter" role="img" aria-label="Doorbell audio levels from low to high frequencies">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <small id="soundHealth"></small>
+                <small id="soundTotals"></small>
+                <ol id="soundHistory" aria-label="Latest detections"></ol>
+              </div>
               <p id="audioInfo" role="status" hidden></p>
               <p id="detection"></p>
               <section id="monitorSettings" hidden>
-                <p>Uses the doorbell microphone while dashboards are closed. Downloads the verified model on first start. Only monitor where permitted.</p>
+                <p>Monitoring uses the doorbell microphone even with dashboards closed and resumes after HA restarts. It pauses for calls, Live view and SD playback. Linked cameras can use Direct audio. The first start downloads the verified model. Only monitor where permitted.</p>
                 <div id="labels"></div>
                 <label>Minimum score <input id="threshold" type="number" value="0.4" step="0.05" min="0.01" max="1"></label>
                 <button id="monitor"></button><button id="apply">Apply</button>
@@ -2113,6 +2144,7 @@
     }
     disconnectedCallback() {
       cards.delete(this);
+      clearTimeout(this.meterTimer);
       this.clearBridge();
       this.dropVideo();
       this.cast?.abort();
@@ -2590,10 +2622,50 @@
         this.fetch();
       } catch { this.$("error").textContent = "Speaker action failed. Check permissions and the go2rtc connection."; }
     }
+    meter(levels) {
+      clearTimeout(this.meterTimer);
+      const bars = this.$("soundMeter").children;
+      for (let i = 0; i < bars.length; i++) {
+        const value = Number.isFinite(levels?.[i]) ? levels[i] : 0;
+        bars[i].style.transform = "scaleY(" + Math.max(.06, Math.min(1, value/100)) + ")";
+      }
+      if (levels) this.meterTimer = setTimeout(() => this.meter(), 1800);
+    }
+    soundStats(data) {
+      const el = this.$, stats = data?.admin && data.monitoring && data.analysis;
+      el("soundStats").hidden = !stats;
+      el("detection").hidden = !!stats;
+      if (!stats || !data.sentinel.startsWith("Listening")) this.meter();
+      if (!stats) {
+        el("soundHistory").replaceChildren();
+        for (const key of ["soundHealth","soundTotals","soundFrames","soundCount"]) el(key).textContent = "";
+        return;
+      }
+      const when = at => new Date(at*1000).toLocaleTimeString();
+      const entries = Object.entries(stats.counts);
+      const total = entries.reduce((sum,[,n]) => sum + n, 0);
+      el("soundCount").textContent = total + (total === 1 ? " detection" : " detections");
+      el("soundFrames").textContent = stats.windows + " audio checks";
+      el("soundHealth").textContent = stats.detail || (data.sentinel.startsWith("Paused")
+        ? "Resumes automatically when the camera is free."
+        : stats.last_frame ? "Last audio at " + when(stats.last_frame) : "Waiting for audio");
+      el("soundTotals").textContent = entries.sort((a,b)=>b[1]-a[1])
+        .map(([name,n]) => name.replaceAll("_"," ") + " × " + n).join(" · ");
+      el("soundHistory").replaceChildren(...stats.history.map(item => {
+        const row = document.createElement("li");
+        for (const [tag,value] of [["b",item.sound.replaceAll("_"," ")],
+          ["span",Math.round(item.confidence*100)+"%"],["time",when(item.time)]]) {
+          const node = document.createElement(tag);
+          node.textContent = value;
+          row.append(node);
+        }
+        return row;
+      }));
+    }
     monitor(enabled) {
       const sounds = [...this.$("labels").querySelectorAll("input:checked")].map(box => box.value);
       const threshold = +this.$("threshold").value;
-      if (enabled && (!sounds.length || threshold < 0.01 || threshold > 1)) {
+      if (enabled && (!sounds.length || !Number.isFinite(threshold) || threshold < 0.01 || threshold > 1)) {
         this.$("error").textContent = "Choose sounds and a score between 0.01 and 1.";
         return;
       }
@@ -2957,6 +3029,7 @@
         this.photo();
         this.settings();
         el("sentinel").textContent = data.sentinel;
+        this.soundStats(data);
         const retrying = data.sentinel?.includes("retrying");
         el("audioInfo").hidden = !retrying;
         const hint = {
@@ -2967,7 +3040,7 @@
           rejected: "go2rtc declined the audio stream. Check the source and audio codec."
         }[data.audio_hint];
         el("audioInfo").textContent = retrying ?
-          (hint || "No usable camera audio. Try Listen in Live view and check the go2rtc audio track.") + " Retrying in 30 seconds." : "";
+          (hint || (data.analysis?.detail ? "No usable camera audio." : "No usable camera audio. Try Listen in Live view and check the go2rtc audio track.")) + " Retrying in 30 seconds." : "";
         el("detection").textContent = last ? last.sound.replaceAll("_", " ") + " · " +
           Math.round(last.confidence*100) + "% · " + new Date(last.time*1000).toLocaleString() : "No detections this session";
         el("monitorSettings").hidden = !data.admin;
@@ -3015,6 +3088,7 @@
           this.stamp = null;
           this.data = null;
           this.answering(null);
+          this.soundStats(null);
           for (const id of ["player","monitorSettings","browse","photo","usage"]) el(id).hidden = true;
           for (const id of ["motionState","motionTip","recordTip","space","photosInfo","motionReport","count","speaker","sentinel","detection"]) el(id).textContent = "";
           for (const input of this.shadowRoot.querySelectorAll("#record .row, #photos .row")) input.hidden = true;

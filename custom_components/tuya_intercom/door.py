@@ -69,12 +69,16 @@ def phone_store(hass, entry):
     return Store(hass, 1, f"{DOMAIN}.phone.{entry.entry_id}", private=True)
 
 
+def sentinel_store(hass, entry):
+    return Store(hass, 1, f"{DOMAIN}.sentinel.{entry.entry_id}", private=True)
+
+
 class Door:
     def __init__(self, hass, entry):
         self.hass, self.entry = hass, entry
         self.gallery = gallery_store(hass, entry)
         self.saved = []
-        self.sentinel = Sentinel(self)
+        self.sentinel = Sentinel(self, sentinel_store(hass, entry))
         self.video = Recordings(self)
         self.attendant = Attendant(self)
         self.capture = False
@@ -125,6 +129,7 @@ class Door:
         )
 
     def new_ring(self, sensor, source, camera, ring):
+        self.sentinel.pause("Incoming call", 30)
         self.latest_ring = (sensor, source, camera, ring, monotonic() + 60)
         self.feedback.ring(ring)
         self.phone.ring(ring)
@@ -184,6 +189,7 @@ class Door:
         )
         await self.attendant.setup()
         await self.phone.setup()
+        await self.sentinel.restore()
         stored = await self.gallery.async_load() or {}
         self.saved = stored.get("images", [])[:20]
         self.capture = stored.get("capture") is True
@@ -195,6 +201,7 @@ class Door:
         )
 
     async def close(self, event=None):
+        await self.sentinel.enable(False)
         self.feedback.reset()
         await self.phone.close()
         await self.call_check.stop()
@@ -209,7 +216,6 @@ class Door:
         if self.capture_task:
             await asyncio.gather(self.capture_task, return_exceptions=True)
         self.capture = False
-        await self.sentinel.enable(False)
 
     @callback
     def on_update(self, changes=None, times=None):
@@ -320,6 +326,7 @@ class Door:
             "saving": self.capture,
             "photo_status": self.photo_status,
             "sentinel": monitor.status,
+            "analysis": monitor.summary() if user.is_admin else None,
             "audio_hint": monitor.hint,
             "monitoring": bool(monitor.task and not monitor.task.done()),
             "last": monitor.last,
@@ -418,6 +425,9 @@ def listen(hass, connection, msg):
 
         try:
             async with asyncio.timeout(AUDIO_IDLE_SECONDS) as timeout:
+                await door.sentinel.yield_to("Live audio")
+                if not allowed():
+                    return
                 if msg.get("renewable"):
                     door.renew_audio = renew
                     send({"state": "listening_session", "subscription": key})
@@ -468,6 +478,7 @@ def listen(hass, connection, msg):
                 "snapshot",
                 "clear",
                 "monitor",
+                "view",
                 "talk",
                 "keep_audio",
                 "pickup",
@@ -544,6 +555,12 @@ async def door_command(hass, connection, msg):
         connection.send_error(msg["id"], "unavailable", "Linked camera unavailable")
         return
     action = msg.get("action", "status")
+    if action == "view":
+        # Refreshed by visible players only. Expires even if the browser disappears.
+        if check(entity, POLICY_CONTROL):
+            await door.sentinel.yield_to("Live view", 16)
+        connection.send_result(msg["id"], True)
+        return
     if action == "keep_audio":
         renew = door.renew_audio
         connection.send_result(
@@ -591,9 +608,11 @@ async def door_command(hass, connection, msg):
             door.talk_owner = connection
             door.talk_until = monotonic() + 12
             door.silence_until = door.talk_until + 2
+            door.sentinel.pause("Talk")
             await door.attendant.interrupt()
             if door.speaker and door.speaker.playing:
                 await door.speaker.async_media_stop()
+            await door.sentinel.yield_to("Talk")
         elif door.talk_owner is connection:
             door.feedback.cancel.set()
             door.call_check.note("HA Talk released")
@@ -673,6 +692,9 @@ async def door_command(hass, connection, msg):
                     )
                 ):
                     raise ValueError
+                await door.sentinel.yield_to("Call check")
+                if not authorized():
+                    raise ValueError
                 door.call_check.start(native, authorized)
             except ValueError:
                 connection.send_error(
@@ -730,6 +752,12 @@ async def door_command(hass, connection, msg):
         try:
             if not door.resolve() or not allowed():
                 raise ValueError
+            if action in ("sd", "record"):
+                await door.sentinel.yield_to(
+                    "SD playback" if action == "sd" else "Recording"
+                )
+                if not allowed():
+                    raise ValueError
             if action == "sd" and (blocker := door.sd_blocker()):
                 connection.send_error(msg["id"], blocker, "SD session busy")
                 return
@@ -782,6 +810,7 @@ async def door_command(hass, connection, msg):
         door.cast_owner = connection
         door.cast_until = monotonic() + 6
         door.silence_until = door.cast_until + 2
+        await door.sentinel.yield_to("Speaker")
         connection.send_result(msg["id"], True)
         return
     if action == "mail":
@@ -850,9 +879,10 @@ async def door_command(hass, connection, msg):
             door.saved = []
             door.photo_status = "Waiting for motion" if door.capture else "Off"
     elif action == "monitor":
-        if msg.get("sounds"):
-            door.sentinel.sounds = list(dict.fromkeys(msg["sounds"]))
-        if "threshold" in msg:
-            door.sentinel.threshold = msg["threshold"]
-        await door.sentinel.enable(msg.get("enabled", False))
+        if not check(entity, POLICY_CONTROL):
+            connection.send_error(msg["id"], "unauthorized", "Camera control required")
+            return
+        await door.sentinel.configure(
+            msg.get("enabled", False), msg.get("sounds"), msg.get("threshold")
+        )
     connection.send_result(msg["id"], door.summary(user))

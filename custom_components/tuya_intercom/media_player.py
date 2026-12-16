@@ -167,6 +167,7 @@ class DoorSpeaker(MediaPlayerEntity):
         self.async_write_ha_state()
         failure = "Unable to prepare the local speaker clip"
         try:
+            await self.door.sentinel.yield_to("Speaker")
             pcm = await self.load(media_id)
             if not kwargs.get("via_talk"):
                 pcm = speaker_pcm(pcm)

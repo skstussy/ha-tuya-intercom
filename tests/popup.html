@@ -168,6 +168,26 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(field("motion_sensitivity").disabled && field("motion_sensitivity").selectedOptions[0].text === "Low", "read-only sensitivity");
   fixture.storage = {state:"Ready",total_kb:100,used_kb:20,free_kb:80};
   await card.fetch();
+  fixture.monitoring=true;
+  fixture.sentinel="Listening · Direct audio";
+  fixture.analysis={windows:22,last_frame:Date.now()/1000,counts:{knock:3,dog_bark:1},
+    history:[{time:Date.now()/1000,confidence:.88,sound:"dog_bark"}]};
+  await card.fetch();
+  const firstBand=field("soundMeter").firstElementChild;
+  ring({camera:"camera.front",levels:[85,22,0,0,0,0,0,0]});
+  check(subscribed.levels && firstBand.style.transform==="scaleY(0.85)" &&
+    field("soundCount").textContent==="4 detections" && field("soundHistory").textContent.includes("dog bark88%"),
+    "Sentinel receives measured levels, counts and recent detections");
+  ring({camera:"camera.other",levels:[19]});
+  check(firstBand.style.transform==="scaleY(0.85)" && !view(),"levels cannot ring or cross cameras");
+  fixture.sentinel="Paused · Talk";
+  await card.fetch();
+  check(firstBand.style.transform==="scaleY(0.06)" && field("soundHealth").textContent.includes("Resumes"),
+    "paused monitor drops stale levels");
+  fixture.monitoring=false;
+  fixture.sentinel="Off";
+  await card.fetch();
+  check(field("soundStats").hidden && !field("soundHistory").children.length, "stop clears session totals");
   check(!field("record_switch").disabled && field("usage").value === 0.2, "SD controls enabled");
   const beforeMedia = hass.callWS;
   hass.callWS = async msg=>msg.action==="bridge_status"?{state:"closed",viewers:0}:beforeMedia(msg);

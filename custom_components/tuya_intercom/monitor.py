@@ -2,7 +2,9 @@
 
 import asyncio
 import time
+from collections import Counter, deque
 from contextlib import asynccontextmanager, suppress
+from itertools import pairwise
 from urllib.parse import urljoin
 
 from aiohttp import ClientTimeout
@@ -10,7 +12,8 @@ from homeassistant.components import camera
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .audio_model import DEFAULT_SOUNDS, HOP, WINDOW, load_model
+from . import direct_audio
+from .audio_model import DEFAULT_SOUNDS, HOP, SOUNDS, WINDOW, load_model
 from .const import DOMAIN
 from .popup import SOUND_SIGNAL, bridge_server, discover
 
@@ -106,16 +109,123 @@ async def pcm_reader(content=None, url=None, *, container="mov"):
         await proc.communicate()
 
 
+def classify_window(model, pcm):
+    """Run inference and measure eight bands on the executor, away from HA's loop."""
+    np = model.np
+    samples = np.frombuffer(pcm, dtype="<i2")
+    scores = model.classify(samples)
+    # Eight 64 ms frames at 16 kHz. Bin resolution is 15.625 Hz.
+    frames = samples[-8192:].reshape(8, 1024).astype("f") / 32768
+    power = np.abs(np.fft.rfft(frames * np.hanning(1024)) / 256) ** 2
+    bins = (2, 6, 12, 24, 48, 96, 160, 256, 513)
+    peak = [power[:, a:b].sum(axis=1).max() for a, b in pairwise(bins)]
+    # Map -60..0 dB to the display range. No audio leaves this worker.
+    bands = np.clip(100 + np.log10(np.maximum(peak, 1e-8)) * (100 / 6), 0, 100)
+    return scores, bands.round().astype(int).tolist()
+
+
 class Sentinel:
-    def __init__(self, door):
+    def __init__(self, door, store=None):
         self.door = door
+        self.store = store
+        self.lock = asyncio.Lock()
         self.task = None
+        self.reader = None
+        self.resume_after = 0
+        self.pause_reason = ""
+        self.prefer_direct = False
+        self.history = deque(maxlen=10)
+        self.counts = Counter()
+        self.windows = 0
+        self.last_frame = None
+        self.detail = ""
         self.status = "Off"
         self.hint = None
         self.last = None
         self.sounds = list(DEFAULT_SOUNDS)
         self.threshold = 0.4
         self.cooldown = {}
+
+    async def restore(self):
+        saved = await self.store.async_load()
+        if not isinstance(saved, dict):
+            return
+        sounds = saved.get("sounds")
+        threshold = saved.get("threshold")
+        if not (
+            isinstance(sounds, list)
+            and sounds
+            and all(isinstance(s, str) and s in SOUNDS for s in sounds)
+            and type(threshold) in (int, float)
+            and 0.01 <= threshold <= 1
+        ):
+            return
+        self.sounds, self.threshold = list(dict.fromkeys(sounds)), threshold
+        if saved.get("enabled") is True:
+            await self.enable(True)
+
+    async def configure(self, enabled, sounds=None, threshold=None):
+        async with self.lock:
+            selected = list(dict.fromkeys(sounds or self.sounds))
+            score = self.threshold if threshold is None else threshold
+            if not 0.01 <= score <= 1 or self.door.video.closed:
+                raise ValueError
+            if not enabled:
+                await self.enable(False)
+            await self.store.async_save(
+                {"enabled": enabled, "sounds": selected, "threshold": score}
+            )
+            self.sounds, self.threshold = selected, score
+            if enabled and not self.door.video.closed:
+                await self.enable(True)
+
+    def summary(self):
+        return {
+            "history": list(self.history),
+            "counts": dict(self.counts),
+            "windows": self.windows,
+            "last_frame": self.last_frame,
+            "detail": self.detail,
+        }
+
+    def pause(self, reason, seconds=3):
+        """Cancel only our reader. Never cancel the foreground owner's worker."""
+        until = time.monotonic() + seconds
+        if until >= self.resume_after:
+            self.resume_after, self.pause_reason = until, reason
+        if self.reader and not self.reader.done() and not self.reader.cancelling():
+            self.reader.cancel()
+
+    async def yield_to(self, reason, seconds=3):
+        self.pause(reason, seconds)
+        if self.reader and not self.reader.done():
+            # A delayed camera handshake must never hold up a call indefinitely.
+            await asyncio.wait({self.reader}, timeout=2)
+
+    def busy(self):
+        door = self.door
+        now = time.monotonic()
+        if door.video.closed:
+            return "Closing"
+        if door.talk_until > now:
+            return "Talk"
+        if door.attendant.task and not door.attendant.task.done():
+            return "Answering service"
+        if door.cast_until > now or (door.speaker and door.speaker.playing):
+            return "Speaker"
+        if door.audio_task and not door.audio_task.done():
+            return "Live audio"
+        if door.video.sd_pending:
+            return "SD playback"
+        if door.video.task:
+            return "Recording"
+        if door.call_check.running:
+            return "Call check"
+        if now < self.resume_after:
+            return self.pause_reason
+        if door.silence_until > now:
+            return "Speaker"
+        return ""
 
     async def enable(self, enabled):
         if not enabled and self.task:
@@ -126,6 +236,12 @@ class Sentinel:
         if not enabled:
             self.status = "Off"
             self.hint = None
+            self.detail = ""
+            self.history.clear()
+            self.counts.clear()
+            self.cooldown.clear()
+            self.windows = 0
+            self.last_frame = None
             if self.last:
                 self.publish(self.last["camera"], None)
                 self.last = None
@@ -141,13 +257,36 @@ class Sentinel:
             model = await hass.async_add_executor_job(
                 load_model, hass.config.path(".storage", DOMAIN)
             )
-            while True:
+            while not self.door.video.closed:
+                if reason := self.busy():
+                    self.status = "Paused · " + reason
+                    self.detail = ""
+                    await asyncio.sleep(0.5)
+                    continue
+                self.status = "Connecting"
+                self.detail = ""
                 try:
-                    self.status = "Connecting"
-                    await self.listen(model)
+                    if not self.door.resolve() or not self.door.device_id:
+                        self.detail = "Waiting for the linked Tuya camera."
+                        raise ValueError
+                    self.reader = asyncio.create_task(self.listen(model))
+                    try:
+                        await asyncio.shield(self.reader)
+                    except asyncio.CancelledError:
+                        if asyncio.current_task().cancelling():
+                            raise
+                        continue
+                    finally:
+                        if not self.reader.done() and not self.reader.cancelling():
+                            self.reader.cancel()
+                        await asyncio.gather(self.reader, return_exceptions=True)
+                        self.reader = None
                 except Exception:  # noqa: BLE001 - never forward camera errors containing URLs
                     self.status = "Audio unavailable · retrying"
-                    await asyncio.sleep(30)
+                    for _ in range(30):
+                        if self.busy():
+                            break
+                        await asyncio.sleep(1)
         except (ValueError, ImportError, OSError):
             self.status = "Model unavailable"
 
@@ -182,7 +321,9 @@ class Sentinel:
         server = bridge_server(hass)
         device_id = self.door.device_id
         self.hint = None
-        if server and device_id:
+        data = self.door.video.sd_cache or self.door.entry.data.get("sd")
+        linked = data and device_id in data.get("device_local_keys", {})
+        if server and device_id and not (linked and self.prefer_direct):
             probe = None
             try:
                 alias, _ = await discover(hass, device_id)
@@ -217,11 +358,119 @@ class Sentinel:
                     await asyncio.gather(probe, return_exceptions=True)
         if entity != self.door.camera or device_id != self.door.device_id:
             raise ValueError
+        if linked:
+            # Wait for relay teardown before attempting RTSP. Cancellation must
+            # propagate directly to the supervisor when a call takes priority.
+            if self.busy():
+                return
+            self.status = "Connecting · Direct audio"
+            self.detail = "Opening the linked Tuya audio session."
+            try:
+                await self.direct(model, entity, device_id, data)
+            except Exception:  # noqa: BLE001 - don't include provider messages
+                self.detail = "Direct audio unavailable."
+            self.prefer_direct = False
+            if (
+                self.busy()
+                or entity != self.door.camera
+                or device_id != self.door.device_id
+            ):
+                return
+        self.status = "Connecting · Tuya RTSP"
+        if not linked:
+            self.detail = "Link Tuya Smart to enable Direct audio."
         async with asyncio.timeout(18):
             url = await camera.async_get_stream_source(hass, entity)
         if not url or not url.startswith(("rtsp://", "rtsps://")):
             raise ValueError
         await self.decode(model, entity, url=url)
+
+    async def direct(self, model, entity, device, data):
+        """Use a bounded PCM buffer. Never take the Talk or Jarvis audio slot."""
+        door = self.door
+        queue = asyncio.Queue(maxsize=2)
+        buffer = bytearray()
+        owner = asyncio.current_task()
+
+        def allowed():
+            return (
+                not owner.cancelling()
+                and not self.busy()
+                and door.device_id == device
+                and door.camera == entity
+            )
+
+        def feed(block):
+            buffer.extend(block)
+            while len(buffer) >= WINDOW * 2:
+                if queue.full():
+                    queue.get_nowait()
+                queue.put_nowait(bytes(buffer[: WINDOW * 2]))
+                del buffer[: HOP * 2]
+
+        def progress(event):
+            stage = event.get("stage")
+            if stage == "reconnecting":
+                buffer.clear()
+                while not queue.empty():
+                    queue.get_nowait()
+                self.status = "Reconnecting · Direct audio"
+            self.detail = {
+                "config": "Checking the Tuya Smart link.",
+                "session": "Opening the camera connection.",
+                "preview": "Starting the camera microphone.",
+                "waiting": "Waiting for incoming audio.",
+                "packets": "Waiting for decodable audio.",
+                "decoder": "Checking the Direct audio decoder.",
+                "decode": "Checking the incoming audio format.",
+                "connection_timeout": "The camera connection timed out.",
+                "stalled": "The camera stopped sending audio.",
+                "disconnected": "The camera disconnected.",
+                "reconnecting": "Restarting the audio stream.",
+            }.get(stage, "Connecting to the linked camera.")
+            if event.get("state") == "failed":
+                self.detail = {
+                    "config": "Direct audio could not load the linked camera.",
+                    "session": "Direct audio could not connect to the camera.",
+                    "preview": "Camera preview failed to start.",
+                    "waiting": "Direct audio received no packets.",
+                    "packets": "Direct audio received packets without usable sound.",
+                    "decoder": "Direct audio decoder unavailable.",
+                    "decode": "Direct audio could not decode the camera format.",
+                }.get(stage, "Direct audio stopped. " + self.detail)
+
+        async def consume():
+            while True:
+                pcm = await queue.get()
+                if not allowed():
+                    return
+                await self.analyze(model, entity, pcm, "Direct audio")
+
+        async with asyncio.TaskGroup() as group:
+            consumer = group.create_task(consume())
+            try:
+                await direct_audio.relay(
+                    door.hass, data, device, allowed, progress, on_pcm=feed
+                )
+            finally:
+                consumer.cancel()
+
+    async def analyze(self, model, entity, pcm, source):
+        scores, bands = await self.door.hass.async_add_executor_job(
+            classify_window, model, pcm
+        )
+        if self.door.camera != entity:
+            return
+        self.hint = None
+        self.detail = ""
+        self.prefer_direct = source == "Direct audio"
+        self.status = "Listening · " + source
+        self.windows += 1
+        self.last_frame = int(time.time())
+        self.detect(entity, scores)
+        async_dispatcher_send(
+            self.door.hass, SOUND_SIGNAL + "_levels", self.door.source, entity, bands
+        )
 
     async def decode(self, model, entity, *, content=None, url=None):
         async with pcm_reader(content, url) as reader:
@@ -229,17 +478,9 @@ class Sentinel:
             while self.door.camera == entity:
                 async with asyncio.timeout(15):
                     pcm += await reader.readexactly(2 * WINDOW - len(pcm))
-                samples = model.np.frombuffer(pcm, dtype="<i2")
-                scores = await self.door.hass.async_add_executor_job(
-                    model.classify, samples
+                await self.analyze(
+                    model, entity, pcm, "go2rtc" if content is not None else "Tuya"
                 )
-                if self.door.camera != entity:
-                    break
-                self.hint = None
-                self.status = (
-                    "Listening · go2rtc" if content is not None else "Listening · Tuya"
-                )
-                self.detect(entity, scores)
                 pcm = pcm[HOP * 2 :]
             raise ValueError
 
@@ -264,6 +505,8 @@ class Sentinel:
                 "time": int(time.time()),
             }
             self.door.hass.bus.async_fire("tuya_intercom_sound", dict(detection))
+            self.history.appendleft(detection)
+            self.counts[name] += 1
             if not strongest or detection["confidence"] > strongest["confidence"]:
                 strongest = detection
         if strongest:

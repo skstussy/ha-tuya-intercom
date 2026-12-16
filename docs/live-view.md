@@ -14,7 +14,7 @@ An unopened alert expires after 30 seconds. The five-second Ring sensor works in
 
 ## Connection status
 
-**View closed** applies to this screen. **Connected** means the player has a live feed. **In call** means the microphone is on. **Stop talking** releases the microphone and returns to viewing. **End call** closes both. Other screens and server features such as Audio Sentinel control their own connections.
+**View closed** applies to this screen. **Connected** means the player has a live feed. **In call** means the microphone is on. **Stop talking** releases the microphone and returns to viewing. **End call** closes both. Other screens control their own connections. Audio Sentinel pauses for Intercom Live view and can resume after all views close.
 
 After **End call**, an administrator with a matched go2rtc stream can see whether the bridge still has active clients. The dashboard checks existing stream metadata for about 30 seconds without starting a stream. A closed stream does not prove the physical bell can ring again. If the light stays red or another press is ignored, check Tuya Smart for an active call. Use Tuya Smart for calls until you have verified repeat ringing.
 
@@ -26,7 +26,7 @@ Switching tabs, hiding the app, leaving the dashboard or losing the HA connectio
 
 The lower-right controls stay inside the picture. **Listen** enables incoming audio and turns blue. **Talk** asks for the microphone. Amber means connecting and red means the microphone is on. The meter uses the outgoing track where available and stops with Talk. Reduced motion hides the animation. Neither the microphone indicator nor the meter confirms the visitor heard you.
 
-When Audio Sentinel is running, an eight-second caption appears at the top right for a new detection on this doorbell. The caption works even with the player muted.
+A recent Audio Sentinel detection can remain visible for up to eight seconds, even with the player muted. Opening Live view pauses new analysis so the camera is available to Talk.
 
 Use **Test call** on the card to show the incoming call alert on this screen. It does not trigger the Ring sensor, automations or other dashboards. A real press can leave a **Last ring on this screen** message with the time and player status. It lasts for the current page session. The message describes playback on this screen only.
 
@@ -67,7 +67,7 @@ Open **Live view → Listen**. Linked administrators can use Direct audio as des
 
 The card tries HTTPS FLV, fresh RTSP and HTTPS HLS in order. HLS may lag several seconds. It supports unencrypted MPEG-TS segments on the playlist origin. **Unavailable** means Tuya did not provide a usable link. **No audio** means the stream failed to deliver enough decodable audio. **Receiving sound** means the dashboard measured a signal. Verify it by listening to a visitor.
 
-The test needs camera read and control access and read access to the paired event. One dashboard can run it at a time. **Mute**, **Stop Tuya audio** and **End call** release it, as does leaving the view. It expires after two minutes without interaction in Live view. The test does not change Sentinel, Jarvis or the saved go2rtc source.
+The test needs camera read and control access and read access to the paired event. One dashboard can run it at a time. **Mute**, **Stop Tuya audio** and **End call** release it, as does leaving the view. It expires after two minutes without interaction in Live view. The test pauses Sentinel while the camera is in use. It leaves the monitoring preference, Jarvis settings and saved go2rtc source unchanged.
 
 ### Direct audio
 

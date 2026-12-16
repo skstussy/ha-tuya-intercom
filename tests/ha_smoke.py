@@ -65,6 +65,8 @@ async def check_audio(hass):
         camera="camera.test",
         source="event.test",
         device_id="sample",
+        video=SimpleNamespace(sd_cache=None),
+        entry=SimpleNamespace(data={}),
         silence_until=0,
     )
     sentinel = monitor.Sentinel(linked)
@@ -266,7 +268,7 @@ async def check_attendant(hass):
         entity_id=None,
         playing=None,
         target=None,
-        door=SimpleNamespace(talk_until=0, cast_until=0),
+        door=SimpleNamespace(talk_until=0, cast_until=0, sentinel=AsyncMock()),
         volume_level=0.4,
         async_write_ha_state=Mock(),
         resolve=AsyncMock(return_value=target),
@@ -282,6 +284,7 @@ async def check_attendant(hass):
         require_delivery=True,
     )
     peer.play.assert_awaited_once()
+    output.door.sentinel.yield_to.assert_awaited_once_with("Speaker")
     assert peer.play.call_args.args[0] == b"\x90\x01" * 160
     assert output.playing is None and output.target is None
     with patch.object(media_player, "talk_link") as connect:
@@ -702,6 +705,7 @@ async def main():
                 session.get.assert_called_with(
                     "http://example.invalid/api/config", allow_redirects=False
                 )
+            linked.sentinel.reader = asyncio.create_task(asyncio.sleep(60))
             await sensor.async_added_to_hass()
             assert sensor.available and not sensor.is_on
             hass.states.async_set(
@@ -709,6 +713,10 @@ async def main():
             )
             await hass.async_block_till_done()
             assert transitions[-1] == (True, True), transitions
+            await asyncio.wait({linked.sentinel.reader}, timeout=1)
+            assert linked.sentinel.reader.cancelled()
+            assert linked.sentinel.busy() == "Incoming call"
+            linked.sentinel.reader = None
             message = viewers[0].send_message.call_args.args[0]
             assert message["event"] == {
                 "camera": "camera.front",
@@ -747,11 +755,17 @@ async def main():
                 viewer.subscriptions[3]()
             for viewer in viewers[1:]:
                 viewer.send_message.assert_not_called()
-            for viewer in viewers:
+            for index, viewer in enumerate(viewers):
+                viewer.user.is_admin = index != 2
                 popup.subscribe(
                     hass,
                     viewer,
-                    {"id": 2, "type": "tuya_intercom/subscribe", "audio": True},
+                    {
+                        "id": 2,
+                        "type": "tuya_intercom/subscribe",
+                        "audio": True,
+                        "levels": True,
+                    },
                 )
             sound = {
                 "camera": "camera.front",
@@ -770,8 +784,18 @@ async def main():
                     }
                 else:
                     viewer.send_message.assert_not_called()
-                viewer.subscriptions[2]()
+                viewer.send_message.reset_mock()
+            popup.async_dispatcher_send(
+                hass, popup.SOUND_SIGNAL + "_levels", source, "camera.front", [42] * 8
+            )
+            await hass.async_block_till_done()
+            assert (
+                viewers[0].send_message.call_args.args[0]["event"]["levels"] == [42] * 8
+            )
+            for viewer in viewers[1:]:
+                viewer.send_message.assert_not_called()
             for viewer in viewers:
+                viewer.subscriptions[2]()
                 viewer.subscriptions[1]()
 
 

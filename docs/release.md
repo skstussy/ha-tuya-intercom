@@ -1,9 +1,13 @@
-# Tuya Intercom 0.6.6
+# Tuya Intercom 0.6.7
 
-## Play voicemail in place
+## Audio Sentinel
 
-Tap **Play** on **Voicemail saved** to listen right there on the Intercom card. You can pause, resume and drag the progress bar without scrolling down or opening the mailbox. Tap **×** to stop playback and dismiss the banner. The message stays in Home Assistant.
+When go2rtc cannot deliver usable audio, Sentinel can use the same linked Direct audio feed as the intercom. It gives incoming HA rings, Live view, Talk, Jarvis, announcements and SD playback priority. Monitoring resumes automatically once the camera is free.
 
-A **Doorbell voicemail** phone alert opens the banner for that recording. Playback starts only when you tap **Play**. If your browser asks for another tap, use the same button again.
+Open **Intercom controls → Audio Sentinel** for eight live frequency bands, the latest ten detections, session totals and connection details. The selected sounds, minimum score and monitoring setting survive restarts. Detection history stays in memory.
 
-Restart Home Assistant Core once after updating and refresh the dashboard. You can test with an existing message. Your phone alerts, answering service and recordings stay unchanged.
+## After updating
+
+Restart Home Assistant Core once and refresh the dashboard on each device. Monitoring starts off on upgrade from older versions. **Start monitoring** enables continuous use of the outdoor microphone, including after restarts. **Stop monitoring** releases the stream and clears the session.
+
+Check that the audio count advances, then open Live view and check for **Paused**. Close the view and allow up to 16 seconds plus reconnection time. Test a physical ring before relying on monitoring. If the doorbell stops reporting rings during streaming, turn monitoring off. This release also includes inline voicemail playback from 0.6.6.

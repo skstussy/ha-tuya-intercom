@@ -42,7 +42,7 @@ async def async_setup_popup(hass):
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, talk_route)
-    frontend.add_extra_js_url(hass, f"{URL}?v=0.6.6")
+    frontend.add_extra_js_url(hass, f"{URL}?v=0.6.7")
 
 
 def paired_camera(registry, source_id):
@@ -75,6 +75,7 @@ def async_show_camera(hass, sensor_id, source_id):
     {
         "type": "tuya_intercom/subscribe",
         vol.Optional("audio"): bool,
+        vol.Optional("levels"): bool,
         vol.Optional("calls"): bool,
     }
 )
@@ -94,7 +95,7 @@ def subscribe(hass, connection, msg):
             connection.send_message(websocket_api.event_message(msg["id"], event))
 
     @callback
-    def caption(source, camera_id, detection):
+    def caption(source, camera_id, detection, *, levels=False):
         allowed = connection.user.permissions.check_entity
         if not source or not all(
             allowed(item, POLICY_READ) for item in (source, camera_id)
@@ -104,7 +105,8 @@ def subscribe(hass, connection, msg):
             return
         connection.send_message(
             websocket_api.event_message(
-                msg["id"], {"camera": camera_id, "detection": detection}
+                msg["id"],
+                {"camera": camera_id, ("levels" if levels else "detection"): detection},
             )
         )
 
@@ -113,6 +115,14 @@ def subscribe(hass, connection, msg):
         stops.append(async_dispatcher_connect(hass, PICKUP, forward))
     if msg.get("audio"):
         stops.append(async_dispatcher_connect(hass, SOUND_SIGNAL, caption))
+    if msg.get("levels") and connection.user.is_admin:
+
+        @callback
+        def levels(source, camera_id, bands):
+            if connection.user.is_admin:
+                caption(source, camera_id, bands, levels=True)
+
+        stops.append(async_dispatcher_connect(hass, SOUND_SIGNAL + "_levels", levels))
 
     @callback
     def unsubscribe():

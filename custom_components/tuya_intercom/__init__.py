@@ -9,7 +9,7 @@ from .answer import mailbox_store
 from .api import TuyaAPI, TuyaAPIError
 from .const import CONF_SOURCE, DOMAIN, PLATFORMS
 from .coordinator import TuyaCoordinator
-from .door import Door, door_command, gallery_store, listen, phone_store
+from .door import Door, door_command, gallery_store, listen, phone_store, sentinel_store
 from .media_player import ClipView
 from .popup import async_setup_popup
 from .recordings import folder, remove_files
@@ -65,5 +65,6 @@ async def async_remove_entry(hass, entry):
     if CONF_SOURCE in entry.data:
         await gallery_store(hass, entry).async_remove()
         await phone_store(hass, entry).async_remove()
+        await sentinel_store(hass, entry).async_remove()
         await mailbox_store(hass, entry).async_remove()
         await hass.async_add_executor_job(remove_files, folder(hass, entry))

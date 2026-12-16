@@ -120,6 +120,10 @@ Reduce the wait for an unanswered ring from 20 to 18 seconds. The dashboard and 
 
 Play, pause and seek directly in the voicemail banner. The card keeps the mailbox closed and preserves its selected message.
 
+## 0.6.7
+
+Audio Sentinel can use linked Direct audio and pauses for foreground camera sessions. Its administrator panel shows measured frequency levels, audio checks, session counts and the latest ten detections. The monitor remembers its on/off setting, sound choices and score threshold.
+
 ### Test coverage
 
 | Check | Evidence |

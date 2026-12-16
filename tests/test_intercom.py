@@ -941,6 +941,200 @@ class IncomingTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret", str(events))
 
 
+class SentinelTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        import numpy as np
+
+        self.np = np
+        self.model = SimpleNamespace(np=np, classify=Mock(return_value={"knock": 0.8}))
+        self.door = SimpleNamespace(
+            hass=Mock(),
+            device_id="front",
+            source="event.front",
+            camera="camera.front",
+            entry=SimpleNamespace(
+                data={"sd": {"device_local_keys": {"front": "test"}}}
+            ),
+            video=SimpleNamespace(
+                closed=False, sd_cache=None, sd_pending=None, task=None
+            ),
+            talk_until=0,
+            silence_until=0,
+            cast_until=0,
+            speaker=None,
+            audio_task=None,
+            attendant=SimpleNamespace(task=None),
+            call_check=SimpleNamespace(running=False),
+            resolve=Mock(return_value=True),
+        )
+        self.store = AsyncMock()
+        self.s = monitor.Sentinel(self.door, self.store)
+        self.s.sounds = ["knock"]
+        self.door.hass.async_create_background_task.side_effect = lambda coro, name: (
+            asyncio.create_task(coro)
+        )
+        self.door.hass.async_add_executor_job = AsyncMock(
+            side_effect=lambda f, *args: f(*args)
+        )
+        self.enterContext(patch.object(monitor, "load_model", return_value=self.model))
+        self.enterContext(patch.object(monitor, "bridge_server", return_value=None))
+        self.addAsyncCleanup(self.s.enable, False)
+
+    def test_bands_follow_pcm_and_history_is_bounded(self):
+        n = monitor.WINDOW
+        samples = (
+            16000 * self.np.sin(2 * self.np.pi * 1000 * self.np.arange(n) / 16000)
+        ).astype("<i2")
+        _, bands = monitor.classify_window(self.model, samples.tobytes())
+        self.assertEqual(bands.index(max(bands)), 4)
+        self.assertGreater(max(bands), 80)
+        self.assertEqual(monitor.classify_window(self.model, bytes(2 * n))[1], [0] * 8)
+        for i in range(13):
+            self.s.cooldown.clear()
+            self.s.detect("camera.front", {"knock": 0.5 + i / 100})
+        stats = self.s.summary()
+        self.assertEqual(stats["counts"], {"knock": 13})
+        self.assertEqual(len(stats["history"]), 10)
+        self.assertEqual(stats["history"][0]["confidence"], 0.62)
+        self.assertNotIn("pcm", str(stats))
+
+    async def test_restore_only_explicit_valid_settings(self):
+        for invalid in (
+            None,
+            {},
+            {"enabled": True, "sounds": ["unknown"], "threshold": 0.6},
+        ):
+            self.store.async_load.return_value = invalid
+            await self.s.restore()
+            self.assertIsNone(self.s.task)
+        self.door.talk_until = float("inf")
+        await self.s.configure(True, ["speech", "knock", "speech"], 0.6)
+        saved = self.store.async_save.call_args.args[0]
+        self.assertEqual(
+            saved, {"enabled": True, "sounds": ["speech", "knock"], "threshold": 0.6}
+        )
+        await self.s.enable(False)  # unload must preserve a saved preference
+        self.store.async_load.return_value = saved
+        await self.s.restore()
+        await asyncio.sleep(0)
+        self.assertEqual(self.s.status, "Paused · Talk")
+        self.assertIsNone(self.s.reader)
+        await self.s.configure(False)
+        self.assertFalse(self.store.async_save.call_args.args[0]["enabled"])
+        self.assertEqual(self.s.status, "Off")
+
+    async def test_direct_handoff_and_resume(self):
+        ready = asyncio.Event()
+        closed = asyncio.Event()
+        calls = []
+
+        async def stream(hass, data, device, allowed, send, *, on_pcm):
+            self.assertTrue(allowed())
+            self.assertIsNone(self.door.audio_task)
+            calls.append(device)
+            try:
+                for _ in range(13):
+                    on_pcm(bytes(2560))
+                ready.set()
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0.01)
+                closed.set()
+
+        self.enterContext(patch.object(direct_audio, "relay", side_effect=stream))
+        await self.s.enable(True)
+        await asyncio.wait_for(ready.wait(), 1)
+        await asyncio.sleep(0.02)
+        self.assertEqual(self.s.status, "Listening · Direct audio")
+        self.assertEqual(self.s.windows, 1)
+        self.assertEqual(self.s.counts, {"knock": 1})
+        ready.clear()
+        self.door.talk_until = float("inf")
+        await self.s.yield_to("Talk", 0)
+        self.assertTrue(closed.is_set())
+        owner = asyncio.current_task()
+        self.door.attendant.task = owner
+        self.door.talk_until = 0
+        await asyncio.sleep(0.55)
+        self.assertEqual(self.s.status, "Paused · Answering service")
+        self.door.attendant.task = None
+        self.door.video.sd_pending = owner
+        await asyncio.sleep(0.55)
+        self.assertEqual(self.s.status, "Paused · SD playback")
+        self.assertEqual(calls, ["front"])
+        self.door.video.sd_pending = None
+        await asyncio.wait_for(ready.wait(), 1)
+        self.assertEqual(calls, ["front", "front"])
+        self.door.audio_task = owner
+        await self.s.enable(False)
+        self.assertIs(self.door.audio_task, owner)
+        self.assertFalse(owner.cancelling())
+        self.assertIsNone(self.s.reader)
+        self.assertFalse(self.s.history)
+
+    async def test_ring_cancels_bridge_without_starting_direct_audio(self):
+        entered = asyncio.Event()
+
+        async def discover(*args):
+            entered.set()
+            await asyncio.Event().wait()
+
+        self.enterContext(
+            patch.object(
+                monitor, "bridge_server", return_value="http://example.invalid/"
+            )
+        )
+        self.enterContext(patch.object(monitor, "discover", side_effect=discover))
+        relay = self.enterContext(patch.object(direct_audio, "relay"))
+        await self.s.enable(True)
+        await asyncio.wait_for(entered.wait(), 1)
+        self.s.pause("Incoming call", 30)
+        await self.s.yield_to("Live view", 16)
+        self.assertEqual(self.s.busy(), "Incoming call")
+        relay.assert_not_called()
+
+    async def test_unlinked_camera_never_uses_another_device(self):
+        self.door.device_id = "other"
+        with (
+            patch.object(direct_audio, "relay") as direct,
+            patch.object(
+                monitor.camera, "async_get_stream_source", AsyncMock(return_value=None)
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                await self.s.listen(self.model)
+            direct.assert_not_called()
+
+    async def test_bridge_failure_then_direct_then_rtsp(self):
+        order = []
+
+        async def discover(*args):
+            order.append("bridge")
+            raise ValueError("private URL")
+
+        async def relay(hass, data, device, allowed, send, *, on_pcm):
+            self.assertTrue(allowed())
+            order.append("direct")
+            send({"state": "failed", "stage": "waiting"})
+
+        async def rtsp(*args):
+            order.append("rtsp")
+
+        with (
+            patch.object(
+                monitor, "bridge_server", return_value="http://example.invalid/"
+            ),
+            patch.object(monitor, "discover", side_effect=discover),
+            patch.object(direct_audio, "relay", side_effect=relay),
+            patch.object(monitor.camera, "async_get_stream_source", rtsp),
+            self.assertRaises(ValueError),
+        ):
+            await self.s.listen(self.model)
+        self.assertEqual(order, ["bridge", "direct", "rtsp"])
+        self.assertIn("no packets", self.s.detail)
+        self.assertNotIn("private URL", str(self.s.summary()))
+
+
 class DiscoveryTests(unittest.TestCase):
     def test_sentinel_distinguishes_advertised_audio_from_packets(self):
         receivers = [{"codec": {"codec_type": "video"}, "packets": 500}]
