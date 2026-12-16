@@ -84,6 +84,48 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   supported = false;
   await settle();
   check(card.shadowRoot.getElementById("storage").textContent.includes("No card detected"), "storage report");
+  const field = card.$;
+  check(field("record_mode").parentElement.hidden, "hide absent features");
+  const controls = {motion_switch:"switch.renamed",record_switch:"switch.sd",record_mode:"select.mode",motion_sensitivity:"select.sens"};
+  const fixture = {
+    ...card.data, controls, writable: ["record_switch","record_mode","motion_switch"],
+    saving: false, photo_status: "Off"
+  };
+  Object.assign(hass.states, {
+    "switch.renamed": {state:"off"}, "switch.sd": {state:"off"},
+    "select.mode": {state:"1", attributes:{options:["1","2"]}},
+    "select.sens": {state:"0", attributes:{options:["0","1","2"]}}
+  });
+  const calls = [], actions = [];
+  const originalWS = hass.callWS;
+  hass.callWS = async msg => { actions.push(msg.action); return fixture; };
+  hass.callService = async (domain, action, data) => {
+    calls.push([domain,action,data.entity_id]);
+    hass.states[data.entity_id].state = data.option || "on";
+  };
+  await card.fetch();
+  check(field("record_switch").disabled && !field("motion_switch").disabled, "motion without SD");
+  check(field("motion_sensitivity").disabled && field("motion_sensitivity").selectedOptions[0].text === "Low", "read-only sensitivity");
+  fixture.storage = {state:"Ready",total_kb:100,used_kb:20,free_kb:80};
+  await card.fetch();
+  check(!field("record_switch").disabled && field("usage").value === 0.2, "SD controls enabled");
+  field("motion_switch").click();
+  await settle();
+  check(calls[0].join() === "switch,turn_on,switch.renamed" && field("motion_switch").textContent === "On", "mapped HA switch");
+  const originalConfirm = window.confirm;
+  window.confirm = () => false;
+  await card.setting("record_mode","2");
+  check(calls.length === 1 && field("record_mode").value === "1", "declined continuous mode");
+  window.confirm = originalConfirm;
+  field("snapshot").click();
+  await settle();
+  check(actions.includes("snapshot") && !fixture.saving, "manual capture is separate");
+  fixture.admin = false;
+  fixture.motion = false;
+  hass.states["switch.renamed"].state = "unavailable";
+  await card.fetch();
+  check(field("motion_switch").disabled && field("snapshot").hidden && field("capture").parentElement.hidden, "unavailable and restricted controls");
+  hass.callWS = originalWS;
   const report = card.shadowRoot.getElementById("ringResult");
   check(report.textContent.includes("Last ring on this screen") && report.textContent.includes("Live"), "physical ring result");
   const previous = report.textContent;

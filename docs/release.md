@@ -1,13 +1,11 @@
-# Tuya Intercom 0.3.2
+# Tuya Intercom 0.3.3
 
-This release includes a new video doorbell icon for Home Assistant and Marketplace, bundled in both standard and high-resolution sizes.
+**Recording & motion** brings the controls exposed by your linked Tuya device onto the intercom card. Check SD capacity, adjust sensitivity and select event recording where supported. The card warns if Home Assistant cannot confirm a change. Some doorbells ignore the separate motion recording switch.
 
-**Talk during live video.** When go2rtc hides a running Tuya stream’s source, Home Assistant checks the saved source on the same server before opening the microphone. It reads the configuration in memory and sends only the matched alias and status to the dashboard. Ambiguous matches and changes of destination stop the call.
+**Motion gallery** adds **Take photo** and remembers your automatic capture choice across restarts. Snapshots use a verified go2rtc stream when available and fall back to the Home Assistant camera. Home Assistant keeps up to 20 images for users with access to the camera and its picture event. View SD video clips in Tuya Smart.
 
-**Test a popup without ringing the bell.** Select **Test popup** on the intercom card to open a muted 30-second view on that screen only. After a real press, the card displays the last ring time and player status for this page session. Stalled cameras now try the verified WebRTC fallback sooner.
+1. Update the integration, restart Home Assistant and refresh each dashboard. Keep your current entries and card.
+2. Review **Recording & motion**. For event clips, choose **Events** before enabling **Video recording**. Check playback in Tuya Smart.
+3. As an administrator, try **Take photo**. To save future motion photos, turn on **Save motion photos** after upgrading from 0.3.2. Walk past the doorbell and check the gallery. The camera must send motion picture reports.
 
-1. Update Tuya Intercom, restart Home Assistant and refresh each dashboard. Keep your existing Tuya integration, linked entry and card.
-2. Try **Test popup**, then **Keep open** and **Listen**. Select **Talk** to enable your microphone and **Stop talking** to release it. Verify sound with someone at the door.
-3. Press the physical button with the dashboards open. Check the real popup and the status on each screen. A local test does not fire automations or test event delivery.
-
-Two-way audio is experimental. An enabled microphone alone cannot confirm sound reached the doorbell. [Live view and talk guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.3.2/docs/live-view.md) · [Card setup](https://github.com/skstussy/ha-tuya-intercom/blob/0.3.2/docs/intercom-card.md)
+[Card guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.3.3/docs/intercom-card.md) · [Live view and talk](https://github.com/skstussy/ha-tuya-intercom/blob/0.3.3/docs/live-view.md)

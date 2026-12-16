@@ -32,15 +32,20 @@ actions:
 
 ## Storage and motion gallery
 
-The card reads the Tuya device’s last reported storage and recording status. It has no format, erase or record command for the doorbell. **No card detected** corresponds to [Tuya storage status](https://developer.tuya.com/en/docs/iot-device-dev/tuyaos-package-ipc-device?id=Kcn1q62z79dla) 5. **Unavailable** or **Unknown** means Home Assistant cannot confirm card presence. After installing a card, check it in Tuya Smart and wait for the doorbell to reconnect and report **Ready**. A ready card and enabled recording are separate checks.
+Open **Recording & motion**. The card finds the built-in Tuya switches and selectors for the linked device, including renamed entities. Missing, disabled and inaccessible entities are hidden. Read-only or unavailable settings are disabled. The integration never formats the card.
+
+1. Enable **Motion alarm** to detect movement. This can trigger Tuya alerts. Adjust **Sensitivity** if available.
+2. Wait for **SD · Ready**. **No card detected** corresponds to [Tuya storage status](https://developer.tuya.com/en/docs/iot-device-dev/tuyaos-package-ipc-device?id=Kcn1q62z79dla) 5. **Unavailable** or **Unknown** means Home Assistant cannot confirm card presence. Capacity appears when the doorbell reports it.
+3. Choose **Events** before turning on **Video recording**. [Tuya recording modes](https://developer.tuya.com/cn/docs/app-development/sdcard?id=Ka6nxw2eufia3) include event clips and continuous recording. Events can include button presses as well as motion. Some models expose a separate **Motion recording** switch. Check that changes stick. A device may expose a switch and still ignore a command.
+4. Walk past without ringing, then check **Playback** in Tuya Smart. **Recording enabled** indicates the reported switch state. Only playback confirms that a clip was saved.
 
 Tuya’s [SD playback interface](https://developer.tuya.com/en/docs/app-development/playback?id=Kceuhbunk1r9z) belongs to its camera SDK. The linked HA integration exposes no SD file list. Use Tuya Smart to view existing recordings.
 
-To start a separate gallery, an administrator opens **Motion gallery → Save motion snapshots**. On a new Tuya `movement_detect_pic` report the integration requests a fresh camera image. The image can arrive after the motion. Capture is limited to one attempt per ten seconds. This requires an available camera, a working snapshot stream and motion reports. No SD card is required.
+In **Motion gallery**, an administrator can use **Take photo** to save one image without enabling automatic capture. Turn on **Save motion photos** to save a new image for each fresh Tuya `movement_detect_pic` report. The integration tries a JPEG from the matched go2rtc stream first, then the HA camera. Capture is limited to one attempt per ten seconds. An image may arrive after the visitor has moved away. This works independently of the SD card. The gallery starts empty and cannot import earlier events.
 
 - **Older** and **Newer** browse the latest 20 JPEGs, up to 512 KiB each. The timestamp is the time HA acquired the image.
 - Images stay in Home Assistant’s private storage across restarts. Users with camera and picture event access can see them. Protect backups that contain the gallery.
-- **Stop saving** leaves existing images in place. **Clear gallery** deletes the HA copies after confirmation. Removing the linked entry removes its gallery. Capture defaults to off after restarting or reloading the integration.
+- Capture defaults to off. Enable it again after upgrading from 0.3.2. From 0.3.3 onward, the choice survives restarts. Turning saving off keeps existing images. **Clear gallery** deletes the HA copies after confirmation. Removing the linked entry removes its gallery.
 
 ## Speaker announcements
 

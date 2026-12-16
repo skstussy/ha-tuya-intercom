@@ -164,6 +164,47 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class DoorbellFeatureTests(unittest.TestCase):
+    def test_controls_filter_renamed_unreadable_and_other_devices(self):
+        registry = Mock()
+        source = SimpleNamespace(device_id="d", config_entry_id="one")
+        names = {
+            ("switch", "tuya", "tuya.frontmotion_switch"): "switch.renamed",
+            ("switch", "tuya", "tuya.frontmotion_record"): "switch.private",
+            ("switch", "tuya", "tuya.frontrecord_switch"): "switch.other",
+            ("select", "tuya", "tuya.frontrecord_mode"): "select.disabled",
+            ("select", "tuya", "tuya.frontmotion_sensitivity"): "select.other_entry",
+        }
+        registry.async_get_entity_id.side_effect = lambda *args: names.get(args)
+        registry.async_get.side_effect = lambda key: SimpleNamespace(
+            device_id="e" if key == "switch.other" else "d",
+            config_entry_id="two" if key == "select.other_entry" else "one",
+            disabled=key == "select.disabled",
+        )
+        self.assertEqual(
+            storage.control_entities(
+                registry, source, "front", lambda key: key != "switch.private"
+            ),
+            {"motion_switch": "switch.renamed"},
+        )
+        self.assertEqual(storage.control_entities(registry, None, "front", bool), {})
+
+    def test_storage_capacity(self):
+        device = SimpleNamespace(
+            online=True, status={"sd_status": 1, "sd_storge": "100|30|70"}
+        )
+        self.assertEqual(
+            storage.card_status(device),
+            {
+                "state": "Ready",
+                "total_kb": 100,
+                "used_kb": 30,
+                "free_kb": 70,
+            },
+        )
+        for invalid in ("?", "0|0|0", "100|100|-5", "1|2|3", "100|bad|50"):
+            device.status["sd_storge"] = invalid
+            self.assertEqual(storage.card_status(device), {"state": "Ready"})
+
     def test_card_detection(self):
         device = SimpleNamespace(
             online=True, status={"sd_status": 5, "record_switch": False}

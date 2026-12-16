@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.3.2](docs/release.md)** verifies the doorbell again when you start Talk during live video. Try **Test popup** on the intercom card to check muted playback on one screen. A real press opens the camera for 30 seconds on each eligible dashboard. Keep your linked entry, restart Home Assistant and refresh each dashboard. [Set up live view and talk](docs/live-view.md).
+**[Tuya Intercom 0.3.3](docs/release.md)** brings the doorbell’s available motion and recording settings to the dashboard. Check SD space, choose event recording and try **Take photo** in the [motion gallery](docs/intercom-card.md). Keep your linked entry, restart Home Assistant and refresh each dashboard. [Set up live view and talk](docs/live-view.md).
 
 ## Connect your existing doorbell
 

@@ -487,6 +487,10 @@
   setInterval(sync, 1000);
   sync();
 
+  const settingLabels = {
+    motion_sensitivity: {"0": "Low", "1": "Medium", "2": "High"},
+    record_mode: {"1": "Events", "2": "Continuous"}
+  };
   class IntercomCard extends HTMLElement {
     static getStubConfig(hass) {
       const entities = hass.entities || {};
@@ -497,7 +501,7 @@
         devices.includes(entities[id]?.device_id));
       return { entity: cameras.length === 1 ? cameras[0] : "camera.front_door" };
     }
-    getCardSize() { return 5; }
+    getCardSize() { return 8; }
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
@@ -506,58 +510,111 @@
     setConfig(config) {
       if (!config.entity?.startsWith("camera.")) throw Error("Choose a camera entity.");
       this.camera = config.entity;
+      this.pendingAction = this.pendingSetting = null;
       this.data = null;
       this.stamp = null;
       this.version = (this.version || 0) + 1;
       this.shadowRoot.innerHTML = `
         <style>
-          ha-card{display:block;overflow:hidden;color:var(--primary-text-color);font-size:14px}
-          .hero{display:flex;align-items:center;gap:14px;background:linear-gradient(125deg,#102637,#19546a);
-            color:white;padding:20px;flex-wrap:wrap}
-          .hero div{flex:1;min-width:105px} strong{font-size:19px;display:block;overflow-wrap:anywhere}
-          .hero small{color:#b8e5f5;display:block;margin-top:3px}
-          .hero ha-icon{--mdc-icon-size:30px}
-          #live{color:#072c3d;background:#a5e8ff}
-          #test{background:#ffffff17;color:white;border:1px solid #ffffff55}
-          #ringResult:not(:empty){display:block;padding:10px 18px;color:var(--secondary-text-color)}
+          ha-card{display:block;overflow:hidden;color:var(--primary-text-color);font-size:14px;
+            --line:var(--divider-color,#808c9633);--soft:var(--secondary-text-color,#71818f)}
+          .hero{background:radial-gradient(ellipse at top right,#154962,transparent 78%),#0a1d30;
+            color:white;padding:18px 18px 16px}
+          .identity,.actions,.row,.bar,.pair{display:flex;align-items:center;gap:10px}
+          .identity img{width:54px;height:54px;object-fit:contain}
+          .identity div{flex:1;min-width:0}
+          strong{font-size:21px;line-height:1.2;display:block;overflow-wrap:anywhere;letter-spacing:-.35px}
+          .hero small{color:#bfdae7;display:block;margin-top:5px}
+          .actions{margin-top:16px;display:grid;grid-template-columns:1.2fr 1fr}
+          .actions button{display:flex;gap:7px;align-items:center;justify-content:center;min-height:44px;padding:0 6px}
+          .actions ha-icon{--mdc-icon-size:19px}
+          #live{color:#032533;background:#64e1f5}
+          #test{background:#ffffff0c;color:white;border:1px solid #ffffff45}
+          #ringResult:not(:empty){display:block;padding:11px 18px;color:var(--soft);border-bottom:1px solid var(--line)}
           summary,button,select{cursor:pointer}
           button,select,input{font:inherit;border:0;background:var(--secondary-background-color,#eef2f6);
-            color:inherit;border-radius:18px;min-height:42px;padding:0 14px;max-width:100%;box-sizing:border-box}
-          select,input{border-radius:10px}
-          button{font-weight:600} button:disabled{cursor:default;opacity:.55}
-          details{border-bottom:1px solid var(--divider-color,#9993);padding:0 18px}
-          summary{min-height:54px;display:flex;align-items:center;gap:10px;font-weight:500}
+            color:inherit;border-radius:12px;min-height:40px;padding:0 12px;max-width:100%;box-sizing:border-box}
+          button{font-weight:600} button:disabled,select:disabled{cursor:default;opacity:.55}
+          button:focus-visible,summary:focus-visible,select:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+          details{border-bottom:1px solid var(--line);padding:0 17px}
+          details:last-of-type{border:0}
+          summary{min-height:59px;display:flex;align-items:center;gap:10px;font-weight:600}
           summary::-webkit-details-marker{display:none}
-          summary::after{content:"›";font-size:20px} details[open] summary::after{transform:rotate(90deg)}
-          summary span{margin-left:auto;text-align:right;color:var(--secondary-text-color);font-size:13px}
-          summary ha-icon{color:var(--primary-color)}
+          summary::after{content:"›";font-size:21px;color:var(--soft)} details[open] summary::after{transform:rotate(90deg)}
+          summary span{margin-left:auto;text-align:right;color:var(--soft);font-size:12px;font-weight:500}
+          summary ha-icon{color:var(--primary-color);--mdc-icon-size:21px}
+          .row{width:100%;justify-content:space-between;flex-wrap:wrap;min-height:44px}
+          .row>span{flex:1;min-width:90px}
+          .row select{max-width:56%;font-size:13px}
+          .row button[role=switch]{min-width:80px;border-radius:22px;font-size:13px;
+            display:inline-flex;align-items:center;justify-content:space-between;gap:6px}
+          button[role=switch]::before{content:"";width:17px;height:17px;border-radius:50%;
+            background:var(--soft);opacity:.75}
+          button[aria-checked=true]::before{order:1;background:#fff;opacity:1}
+          #speaker{text-transform:capitalize}
+          button[aria-checked=true],#snapshot{background:#12687c;color:white}
+          .bar{width:100%;justify-content:space-between;font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase}
+          .bar small{letter-spacing:0;text-transform:none;color:var(--soft);font-weight:400}
+          .split{border-top:1px solid var(--line);margin-top:8px;padding-top:16px}
+          meter{width:100%;height:10px;accent-color:var(--primary-color)}
+          #photosInfo,#settingStatus:not(:empty){padding:9px 11px;background:var(--secondary-background-color);border-radius:10px}
+          #settingStatus:empty{display:none}
+          .pair{width:100%;flex-wrap:wrap}.pair button{flex:auto}
+          #clear{color:var(--error-color);background:transparent}
+          #older,#newer{padding:0 10px}
+          #taken{color:var(--soft);flex:1;text-align:center}
+          .empty{display:grid;justify-items:center;gap:10px;padding:15px 4px;text-align:center;color:var(--soft);width:100%}
+          .empty ha-icon{--mdc-icon-size:32px}
           section{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:4px 0 16px}
           p,small{margin:0;font-size:13px;line-height:1.45}
-          p{width:100%;color:var(--secondary-text-color)}
+          p{width:100%;color:var(--soft)}
           #photo{width:100%;border-radius:12px}
           #labels{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));max-height:172px;overflow:auto;width:100%}
           label{display:flex;gap:6px;align-items:center}
           #labels input{min-height:22px}
           #announceText{flex:1;min-width:140px}
           #error:not(:empty){display:block;padding:12px 18px;color:var(--error-color)}
+          @media (hover:hover){button:not(:disabled):hover{filter:brightness(1.1)}summary:hover{color:var(--primary-color)}}
           [hidden]{display:none!important}
         </style>
         <ha-card>
           <div class="hero">
-            <ha-icon icon="mdi:doorbell-video"></ha-icon>
-            <div><strong id="name"></strong><small id="storage">Checking storage…</small></div>
-            <button id="test" title="Open a muted 30-second test on this screen only">Test popup</button>
-            <button id="live">Live view</button>
+            <div class="identity">
+              <img src="/tuya_intercom/icon.png" alt="">
+              <div><strong id="name"></strong><small id="storage">Checking storage…</small></div>
+            </div>
+            <div class="actions">
+              <button id="live"><ha-icon icon="mdi:video-outline"></ha-icon>Live view</button>
+              <button id="test" title="Open a muted 30-second test on this screen only"><ha-icon icon="mdi:bell-outline"></ha-icon>Test popup</button>
+            </div>
           </div>
           <small id="ringResult" role="status"></small>
+          <details id="record">
+            <summary><ha-icon icon="mdi:motion-sensor"></ha-icon>Recording &amp; motion<span id="motionState"></span></summary>
+            <section>
+              <div class="bar">Motion detection</div>
+              <div class="row" hidden><span>Motion alarm</span><button id="motion_switch" role="switch" aria-label="Motion alarm"></button></div>
+              <label class="row" hidden><span>Sensitivity</span><select id="motion_sensitivity"></select></label>
+              <p id="motionTip"></p>
+              <div class="bar split">SD card<small id="space"></small></div>
+              <meter id="usage" min="0" max="1" aria-label="SD space used" hidden></meter>
+              <label class="row" hidden><span>Record mode</span><select id="record_mode"></select></label>
+              <div class="row" hidden><span>Motion recording</span><button id="motion_record" role="switch" aria-label="Motion recording"></button></div>
+              <div class="row" hidden><span>Video recording</span><button id="record_switch" role="switch" aria-label="Video recording"></button></div>
+              <p id="recordTip"></p>
+              <p id="settingStatus" role="status"></p>
+            </section>
+          </details>
           <details id="photos">
             <summary><ha-icon icon="mdi:image-multiple-outline"></ha-icon>Motion gallery<span id="count"></span></summary>
             <section>
-              <p id="photosInfo"></p>
+              <div class="row" hidden><span>Save motion photos</span><button hidden role="switch" aria-label="Save motion photos" id="capture"></button></div>
+              <p id="photosInfo" role="status"></p>
+              <div id="empty" class="empty" hidden><ha-icon icon="mdi:image-outline"></ha-icon>No photos saved yet</div>
               <img id="photo" alt="Doorbell snapshot" hidden>
-              <button id="older">Older</button><button id="newer">Newer</button><small id="taken"></small>
-              <button hidden id="capture"></button><button hidden id="clear">Clear gallery</button>
-              <p>Home Assistant keeps up to 20 snapshots. The doorbell’s SD archive is separate.</p>
+              <div class="pair" id="browse" hidden><button id="older">Older</button><small id="taken"></small><button id="newer">Newer</button></div>
+              <div class="pair"><button id="snapshot" hidden>Take photo</button><button hidden id="clear">Clear gallery</button></div>
+              <p>Home Assistant stores the latest 20 photos. See SD videos in Tuya Smart.</p>
             </section>
           </details>
           <details>
@@ -595,6 +652,11 @@
       el("older").onclick = () => this.photo(1);
       el("newer").onclick = () => this.photo(-1);
       el("capture").onclick = () => this.fetch("capture", { enabled: !this.data.saving });
+      el("snapshot").onclick = () => this.fetch("snapshot");
+      for (const key of ["motion_switch","motion_record","record_switch"])
+        el(key).onclick = () => this.setting(key);
+      for (const key of Object.keys(settingLabels))
+        el(key).onchange = e => this.setting(key, e.target.value);
       el("clear").onclick = () => {
         if (window.confirm("Delete all Home Assistant snapshots saved by this intercom?")) this.fetch("clear");
       };
@@ -620,6 +682,7 @@
     disconnectedCallback() {
       clearInterval(this.timer);
       this.version++;
+      this.pendingAction = this.pendingSetting = null;
       this.$("photo")?.removeAttribute("src");
       this.stamp = undefined;
     }
@@ -638,6 +701,104 @@
       const report = state && lastRings.get(this.camera);
       const label = report ? "Last ring on this screen · " + report.time + " · " + report.result : "";
       if (this.$("ringResult").textContent !== label) this.$("ringResult").textContent = label;
+      if (this.data) this.settings();
+    }
+    settings() {
+      const el = this.$, {controls = {}, writable = [], storage, saving, motion, photo_status} = this.data;
+      const get = key => this._hass.states[controls[key]];
+      const ready = ["Ready", "Low space"].includes(storage.state);
+      const alarm = get("motion_switch")?.state;
+      const mode = get("record_mode")?.state;
+      const text = (id, value) => {
+        if (el(id).textContent !== value) el(id).textContent = value;
+      };
+      for (const key of ["motion_switch","motion_sensitivity","record_mode","motion_record","record_switch"]) {
+        const input = el(key), state = get(key);
+        input.parentElement.hidden = !state;
+        if (!state) continue;
+        const value = state.state;
+        const labels = settingLabels[key];
+        const options = (state.attributes?.options || []).filter(opt => labels?.[opt]);
+        const available = labels ? options.includes(value) : ["on","off"].includes(value);
+        input.title = writable.includes(key) ? "" : "Read only";
+        input.disabled = !available || !writable.includes(key) || !!this.pendingSetting ||
+          (!ready && ["record_switch","motion_record","record_mode"].includes(key) && value !== "on");
+        if (labels) {
+          const signature = JSON.stringify([options, available]);
+          if (input.dataset.options !== signature) {
+            const items = options.map(opt => new Option(labels[opt], opt));
+            if (!available) items.unshift(new Option("Unavailable", ""));
+            input.replaceChildren(...items);
+            input.dataset.options = signature;
+          }
+          if (input.value !== value && available) input.value = value;
+        } else {
+          input.setAttribute("aria-checked", String(value === "on"));
+          text(key, !available ? "Unavailable" : value === "on" ? "On" : "Off");
+        }
+      }
+      text("motionState", alarm === "on" ? "Motion on" : alarm === "off" ? "Motion off" : "Check settings");
+      text("motionTip", !get("motion_switch") ? "Check motion detection in Tuya Smart." :
+        "Motion alarm enables detection and may also send Tuya alerts.");
+      text("recordTip", !ready ? "Check the SD card in Tuya Smart before enabling recording." :
+        !get("record_switch") ? "Video recording controls are unavailable." :
+        mode === "1" ? "Event clips can include motion and rings. Check playback in Tuya Smart." :
+        mode === "2" ? "Continuous mode saves video whenever recording is on." : "Check the recording mode in Tuya Smart.");
+      const gb = kb => (kb / 1048576).toFixed(1) + " GiB";
+      text("space", storage.total_kb ? gb(storage.free_kb) + " free of " + gb(storage.total_kb) : storage.state);
+      el("usage").hidden = !storage.total_kb;
+      if (storage.total_kb) el("usage").value = storage.used_kb / storage.total_kb;
+      el("snapshot").disabled = !!this.pendingAction || storage.state === "Unavailable";
+      el("capture").disabled = !!this.pendingAction || (!saving && storage.state === "Unavailable");
+      text("photosInfo", this.pendingAction === "snapshot" ? "Taking photo…" :
+        photo_status === "Snapshot failed" ? "Photo failed. Open live view to check the connection." :
+        !motion ? "Motion picture reports unavailable." :
+        !saving ? "Automatic saving is off. Turn it on to keep future motion photos across restarts." :
+        alarm === "off" ? "Turn on Motion alarm under Recording & motion to receive events." :
+        photo_status === "Off" ? "Waiting for motion" : photo_status);
+    }
+    async setting(key, option) {
+      const el = this.$;
+      const id = this.data?.controls?.[key];
+      const state = this._hass.states[id];
+      if (!state || el(key).disabled || this.pendingSetting || !this.data.writable?.includes(key)) return;
+      const select = !!settingLabels[key];
+      if (select && (!settingLabels[key][option] || !state.attributes.options.includes(option))) return;
+      if (!id.startsWith(select ? "select." : "switch.")) return;
+      const desired = select ? option : state.state === "on" ? "off" : "on";
+      const mode = this._hass.states[this.data.controls.record_mode]?.state;
+      if ((key === "record_mode" && desired === "2") ||
+          (key === "record_switch" && desired === "on" && mode !== "1")) {
+        const warning = key === "record_switch" && mode !== "2" ?
+          "Recording mode unknown. Enable recording even if it may run continuously?" :
+          "Use continuous SD recording? This can save video around the clock.";
+        if (!window.confirm(warning)) {
+          if (select) el(key).value = state.state;
+          return;
+        }
+      }
+      const field = el(key);
+      this.pendingSetting = key;
+      el("settingStatus").textContent = "Waiting for the doorbell…";
+      this.settings();
+      try {
+        await this._hass.callService(select ? "select" : "switch", select ? "select_option" : "turn_" + desired,
+          {entity_id: id, ...(select ? {option} : {})});
+        for (let n = 0; n < 20 && this.isConnected && this._hass.states[id]?.state !== desired; n++)
+          await new Promise(resolve => setTimeout(resolve, 300));
+        if (field !== el(key)) return;
+        el("settingStatus").textContent = this._hass.states[id]?.state === desired ? "" :
+          "Change not confirmed. Check the device in Tuya Smart.";
+      } catch {
+        if (field === el(key)) el("settingStatus").textContent = "Change failed. Check your permissions and Tuya connection.";
+      } finally {
+        if (field === el(key)) {
+          this.pendingSetting = null;
+          field.blur();
+          if (this.data) this.settings();
+          this.fetch();
+        }
+      }
     }
     async service(domain, action, values = {}) {
       try {
@@ -656,9 +817,14 @@
       this.fetch("monitor", enabled ? { enabled, sounds, threshold } : { enabled });
     }
     async fetch(action = "status", fields) {
-      if (!this._hass || !this.camera || !current()) return;
+      if (!this._hass || !this.camera || !current() || this.pendingAction) return;
       const version = ++this.version;
       const el = this.$;
+      if (action !== "status") {
+        this.pendingAction = action;
+        for (const id of ["snapshot","capture","clear"]) el(id).disabled = true;
+        if (action === "snapshot") el("photosInfo").textContent = "Taking photo…";
+      }
       try {
         const data = await command(this.camera, action, fields);
         if (this.version !== version || !this.isConnected) return;
@@ -668,11 +834,17 @@
         el("storage").textContent = "SD · " + storage.state +
           (storage.recording == null ? "" : storage.recording ? " · Recording enabled" : " · Recording off");
         el("count").textContent = images.length + " saved";
-        el("photosInfo").textContent = data.motion ? data.photo_status : "Motion picture reports unavailable";
-        el("capture").hidden = !data.admin || (!data.motion && !data.saving);
-        el("capture").textContent = data.saving ? "Stop saving" : "Save motion snapshots";
+        el("empty").hidden = !!images.length;
+        el("browse").hidden = !images.length;
+        el("capture").parentElement.hidden = !data.admin || (!data.motion && !data.saving);
+        el("capture").hidden = false;
+        el("capture").setAttribute("aria-checked", String(data.saving));
+        el("capture").textContent = data.saving ? "On" : "Off";
+        el("snapshot").hidden = !data.admin;
         el("clear").hidden = !data.admin || !images.length;
+        if (action === "snapshot") this.stamp = null;
         this.photo();
+        this.settings();
         el("sentinel").textContent = data.sentinel;
         el("detection").textContent = last ? last.sound.replaceAll("_", " ") + " · " +
           Math.round(last.confidence*100) + "% · " + new Date(last.time*1000).toLocaleString() : "No detections this session";
@@ -705,10 +877,24 @@
           for (const id of ["voice", "announceText", "announce"]) el(id).hidden = !voices.length;
         }
       } catch {
-        el("storage").textContent = "Linked doorbell unavailable";
-        el("photo").removeAttribute("src");
-        this.stamp = null;
-        if (action !== "status") el("error").textContent = "Action unavailable. Check doorbell access.";
+        if (this.version !== version || !this.isConnected) return;
+        if (action === "status") {
+          el("storage").textContent = "Linked doorbell unavailable";
+          el("photo").removeAttribute("src");
+          this.stamp = null;
+          this.data = null;
+          for (const id of ["player","monitorSettings","browse","photo","usage"]) el(id).hidden = true;
+          for (const id of ["motionState","motionTip","recordTip","space","photosInfo","count","speaker","sentinel","detection"]) el(id).textContent = "";
+          for (const input of this.shadowRoot.querySelectorAll("#record .row, #photos .row")) input.hidden = true;
+          el("snapshot").hidden = el("clear").hidden = true;
+        } else el("error").textContent = action === "snapshot" ?
+          "Photo unavailable. Wait 10 seconds and check the camera." : "Action unavailable. Check doorbell access.";
+      } finally {
+        if (action !== "status" && this.version === version) {
+          this.pendingAction = null;
+          for (const id of ["snapshot","capture","clear"]) el(id).disabled = false;
+          if (this.data) this.settings();
+        }
       }
     }
     async photo(step = 0) {

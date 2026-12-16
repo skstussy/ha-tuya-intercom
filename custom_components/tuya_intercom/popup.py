@@ -27,11 +27,18 @@ URL = f"/{DOMAIN}/popup.js"
 async def async_setup_popup(hass):
     """Load the module on HA dashboards without editing Lovelace resources."""
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(URL, str(Path(__file__).with_name("popup.js")), False)]
+        [
+            StaticPathConfig(URL, str(Path(__file__).with_name("popup.js")), False),
+            StaticPathConfig(
+                f"/{DOMAIN}/icon.png",
+                str(Path(__file__).with_name("brand") / "icon.png"),
+                True,
+            ),
+        ]
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, talk_route)
-    frontend.add_extra_js_url(hass, f"{URL}?v=0.3.2")
+    frontend.add_extra_js_url(hass, f"{URL}?v=0.3.3")
 
 
 def paired_camera(registry, source_id):

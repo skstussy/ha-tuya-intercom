@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from time import monotonic, time
+from urllib.parse import urljoin
 
 import voluptuous as vol
 from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
@@ -10,14 +11,41 @@ from homeassistant.components import camera, websocket_api
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.storage import Store
 
 from .audio_model import SOUNDS
 from .const import CONF_SOURCE, DOMAIN
 from .monitor import Sentinel
-from .popup import linked_device_id, paired_camera
-from .storage import card_status, motion_update
+from .popup import bridge_server, discover, linked_device_id, paired_camera
+from .storage import card_status, control_entities, motion_update
+
+MAX_JPEG = 512 * 1024
+
+
+async def stream_snapshot(hass, device_id):
+    """Use the paired local bridge when the native Tuya image endpoint fails."""
+    server = bridge_server(hass)
+    if not server or not device_id:
+        return None
+    alias, _ = await discover(hass, device_id)
+    if not alias or bridge_server(hass) != server:
+        return None
+    async with asyncio.timeout(13):
+        async with async_get_clientsession(hass).get(
+            urljoin(server, "api/frame.jpeg"),
+            params={"src": alias, "width": "800", "timeout": "10s"},
+            allow_redirects=False,
+        ) as response:
+            if response.status != 200 or response.content_type != "image/jpeg":
+                return None
+            jpeg = bytearray()
+            async for block in response.content.iter_chunked(65536):
+                if len(jpeg) + len(block) > MAX_JPEG:
+                    return None
+                jpeg.extend(block)
+            return bytes(jpeg) if jpeg.startswith(b"\xff\xd8") else None
 
 
 def gallery_store(hass, entry):
@@ -75,7 +103,12 @@ class Door:
         return manager.device_map.get(device_id) if manager else None
 
     async def setup(self):
-        self.saved = (await self.gallery.async_load() or {}).get("images", [])[:20]
+        stored = await self.gallery.async_load() or {}
+        self.saved = stored.get("images", [])[:20]
+        self.capture = stored.get("capture") is True
+        if self.capture:
+            self.photo_status = "Waiting for motion"
+            self.resolve()
         self.entry.async_on_unload(
             self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.close)
         )
@@ -84,9 +117,9 @@ class Door:
         if self.listener:
             self.listener()
             self.listener = None
-        self.capture = False
         if self.capture_task:
             await asyncio.gather(self.capture_task, return_exceptions=True)
+        self.capture = False
         await self.sentinel.enable(False)
 
     @callback
@@ -103,29 +136,39 @@ class Door:
             self.next_capture = monotonic() + 10
             self.capture_task = self.hass.async_create_task(self.snapshot())
 
-    async def snapshot(self):
+    async def snapshot(self, manual=False):
         target = self.camera
+        device_id = self.device_id
         try:
-            result = await camera.async_get_image(
-                self.hass, target, timeout=12, width=800
-            )
-            if not self.capture or target != self.camera:
+            content = None
+            if device_id:
+                try:
+                    content = await stream_snapshot(self.hass, device_id)
+                except Exception:  # noqa: BLE001 - never log signed source details
+                    content = None
+            if not content:
+                result = await camera.async_get_image(
+                    self.hass, target, timeout=12, width=800
+                )
+                content = result.content
+            if target != self.camera or device_id != self.device_id:
                 return
-            if (
-                not result.content.startswith(b"\xff\xd8")
-                or len(result.content) > 512 * 1024
-            ):
+            if not content.startswith(b"\xff\xd8") or len(content) > MAX_JPEG:
                 raise ValueError
             photo = {
                 "time": int(time()),
-                "jpeg": base64.b64encode(result.content).decode("ascii"),
+                "jpeg": base64.b64encode(content).decode("ascii"),
             }
             async with self.lock:
-                if self.capture:
+                if self.capture or manual:
                     saved = [photo, *self.saved[:19]]
-                    await self.gallery.async_save({"images": saved})
+                    await self.gallery.async_save(
+                        {"images": saved, "capture": self.capture}
+                    )
                     self.saved = saved
-                    self.photo_status = "Saving motion snapshots"
+                    self.photo_status = (
+                        "Photo saved" if manual else "Saving motion snapshots"
+                    )
         except Exception:  # noqa: BLE001 - camera providers can include signed URLs in failures
             self.photo_status = "Snapshot failed"
 
@@ -136,8 +179,26 @@ class Door:
         player = speaker.entity_id if speaker else None
         if player and not user.permissions.check_entity(player, POLICY_READ):
             player = None
+        registry = er.async_get(self.hass)
+        controls = (
+            control_entities(
+                registry,
+                registry.async_get(self.source) if self.source else None,
+                self.device_id,
+                lambda entity: user.permissions.check_entity(entity, POLICY_READ),
+            )
+            if device
+            else {}
+        )
         return {
             "storage": card_status(device),
+            "controls": controls,
+            "writable": [
+                key
+                for key, entity in controls.items()
+                if device.online
+                and user.permissions.check_entity(entity, POLICY_CONTROL)
+            ],
             "speaker": player,
             "motion": bool(device and "movement_detect_pic" in device.status),
             "images": [image["time"] for image in self.saved],
@@ -158,7 +219,16 @@ class Door:
         "type": "tuya_intercom/door",
         "camera": str,
         vol.Optional("action", default="status"): vol.In(
-            ["status", "image", "capture", "clear", "monitor", "talk", "end"]
+            [
+                "status",
+                "image",
+                "capture",
+                "snapshot",
+                "clear",
+                "monitor",
+                "talk",
+                "end",
+            ]
         ),
         vol.Optional("enabled"): bool,
         vol.Optional("timestamp"): int,
@@ -218,14 +288,34 @@ async def door_command(hass, connection, msg):
         return
     if action == "capture":
         device = door.resolve()
-        door.capture = bool(
-            msg.get("enabled") and device and "movement_detect_pic" in device.status
-        )
-        door.photo_status = "Waiting for motion" if door.capture else "Off"
+        enabled = msg.get("enabled", False)
+        if enabled and not (device and "movement_detect_pic" in device.status):
+            connection.send_error(
+                msg["id"], "unavailable", "Motion reports unavailable"
+            )
+            return
+        async with door.lock:
+            await door.gallery.async_save({"images": door.saved, "capture": enabled})
+            door.capture = enabled
+            door.photo_status = "Waiting for motion" if enabled else "Off"
+    elif action == "snapshot":
+        device = door.resolve()
+        if not device or not device.online:
+            connection.send_error(msg["id"], "unavailable", "Camera unavailable")
+            return
+        if (
+            door.capture_task and not door.capture_task.done()
+        ) or monotonic() < door.next_capture:
+            connection.send_error(msg["id"], "busy", "Snapshot cooldown")
+            return
+        door.next_capture = monotonic() + 10
+        door.capture_task = hass.async_create_task(door.snapshot(manual=True))
+        await door.capture_task
     elif action == "clear":
         async with door.lock:
-            await door.gallery.async_remove()
+            await door.gallery.async_save({"images": [], "capture": door.capture})
             door.saved = []
+            door.photo_status = "Waiting for motion" if door.capture else "Off"
     elif action == "monitor":
         if msg.get("sounds"):
             door.sentinel.sounds = list(dict.fromkeys(msg["sounds"]))

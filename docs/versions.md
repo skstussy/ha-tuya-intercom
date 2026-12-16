@@ -28,15 +28,19 @@ If the original Tuya camera stalls, ends or shows only a preview, the popup can 
 
 Verify an active Tuya source against the saved go2rtc configuration when playback hides the source URL. Test the popup locally and check the latest ring result on this screen.
 
+## 0.3.3
+
+The card discovers linked Tuya motion and recording controls. Administrators can take a photo on demand or enable motion capture across restarts. See the [card guide](intercom-card.md).
+
 ### Test coverage
 
 | Check | Evidence |
 | --- | --- |
-| Event selection, timing, cloud responses, stream matching, SD status and sound events | 24 offline tests. |
+| Event selection, timing, cloud responses, stream matching, linked controls, SD status and sound events | 26 offline tests. |
 | Home Assistant event handling | On Core 2026.12.2 a simulated event produced a pulse, a timed reset and clean recovery after a disconnect. |
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
 | Dashboard and permissions | Automated tests use simulated cameras and users. |
-| Live upgrade, video and two-way audio | Physical verification in Home Assistant pending. |
+| Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. Audio at the door still needs confirmation. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

@@ -62,7 +62,9 @@ async def main():
             assert popup.paired_camera(registry.return_value, source) is None
             entries.return_value = [front]
             entry = SimpleNamespace(
-                data={"source": "tuya.testdoorbell_pic"}, entry_id="demo"
+                data={"source": "tuya.testdoorbell_pic"},
+                entry_id="demo",
+                async_on_unload=Mock(),
             )
             linked = door.Door(hass, entry)
             linked.capture = True
@@ -76,6 +78,23 @@ async def main():
                 await linked.snapshot()
             assert len(linked.saved) == 20 and "jpeg" in linked.saved[0]
             linked.gallery.async_save.assert_awaited_once()
+            linked.capture = False
+            linked.device_id = "front"
+            with patch.object(
+                door, "stream_snapshot", return_value=b"\xff\xd8frame"
+            ) as frame:
+                await linked.snapshot(manual=True)
+                frame.assert_awaited_once_with(hass, "front")
+            assert linked.photo_status == "Photo saved"
+            linked.gallery.async_save.assert_awaited_with(
+                {"images": linked.saved, "capture": False}
+            )
+            linked.gallery.async_load.return_value = {"capture": True, "images": []}
+            with patch.object(linked, "resolve") as resolve:
+                await linked.setup()
+                resolve.assert_called_once()
+            assert linked.capture and not linked.saved
+            linked.device_id = None
             speaker = media_player.DoorSpeaker(linked)
             speaker.hass = hass
             data = await speaker.load(media_player.TEST_SOUND)
