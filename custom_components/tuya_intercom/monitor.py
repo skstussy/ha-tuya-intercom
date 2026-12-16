@@ -3,11 +3,25 @@
 import asyncio
 import time
 from contextlib import suppress
+from urllib.parse import urljoin
 
+from aiohttp import ClientTimeout
 from homeassistant.components import camera
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .audio_model import DEFAULT_SOUNDS, HOP, WINDOW, load_model
 from .const import DOMAIN
+from .popup import bridge_server, discover
+
+
+async def feed_audio(content, writer):
+    """Stream the verified response with backpressure and no disk cache."""
+    try:
+        async for chunk in content.iter_chunked(16384):
+            writer.write(chunk)
+            await writer.drain()
+    finally:
+        writer.close()
 
 
 class Sentinel:
@@ -55,19 +69,53 @@ class Sentinel:
         entity = self.door.camera
         if not entity:
             raise ValueError
+        server = bridge_server(hass)
+        device_id = self.door.device_id
+        if server and device_id:
+            try:
+                alias, _ = await discover(hass, device_id)
+                if (
+                    alias
+                    and server == bridge_server(hass)
+                    and device_id == self.door.device_id
+                    and entity == self.door.camera
+                ):
+                    self.status = "Connecting · go2rtc"
+                    async with async_get_clientsession(hass).get(
+                        urljoin(server, "api/stream.mp4"),
+                        params={
+                            "src": alias,
+                            "audio": "opus,pcma,pcmu,aac,pcm,pcml,mp3",
+                        },
+                        allow_redirects=False,
+                        timeout=ClientTimeout(total=None, sock_connect=8, sock_read=15),
+                    ) as response:
+                        if response.status == 200:
+                            await self.decode(model, entity, content=response.content)
+                            return
+            except Exception:  # noqa: BLE001 - never expose stream or connection details
+                self.status = "Trying Tuya camera"
+        if entity != self.door.camera or device_id != self.door.device_id:
+            raise ValueError
         async with asyncio.timeout(18):
             url = await camera.async_get_stream_source(hass, entity)
         if not url or not url.startswith(("rtsp://", "rtsps://")):
             raise ValueError
+        await self.decode(model, entity, url=url)
+
+    async def decode(self, model, entity, *, content=None, url=None):
+        bridge = content is not None
+        source = (
+            ("-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0")
+            if bridge
+            else ("-rtsp_transport", "tcp", "-i", url)
+        )
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg",
             "-nostdin",
             "-loglevel",
             "quiet",
-            "-rtsp_transport",
-            "tcp",
-            "-i",
-            url,
+            *source,
             "-map",
             "0:a:0",
             "-vn",
@@ -78,20 +126,28 @@ class Sentinel:
             "-f",
             "s16le",
             "pipe:1",
+            stdin=asyncio.subprocess.PIPE if bridge else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        pcm = b""
         try:
-            while self.door.camera == entity:
-                async with asyncio.timeout(15):
-                    pcm += await proc.stdout.readexactly(2 * WINDOW - len(pcm))
-                samples = model.np.frombuffer(pcm, dtype="<i2")
-                scores = await hass.async_add_executor_job(model.classify, samples)
-                self.status = "Listening"
-                self.detect(entity, scores)
-                pcm = pcm[HOP * 2 :]
-            raise ValueError
+            async with asyncio.TaskGroup() as group:
+                if bridge:
+                    group.create_task(feed_audio(content, proc.stdin))
+                pcm = b""
+                while self.door.camera == entity:
+                    async with asyncio.timeout(15):
+                        pcm += await proc.stdout.readexactly(2 * WINDOW - len(pcm))
+                    samples = model.np.frombuffer(pcm, dtype="<i2")
+                    scores = await self.door.hass.async_add_executor_job(
+                        model.classify, samples
+                    )
+                    if self.door.camera != entity:
+                        break
+                    self.status = "Listening · go2rtc" if bridge else "Listening · Tuya"
+                    self.detect(entity, scores)
+                    pcm = pcm[HOP * 2 :]
+                raise ValueError
         finally:
             if proc.returncode is None:
                 with suppress(ProcessLookupError):

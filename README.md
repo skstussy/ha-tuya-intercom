@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.3.3](docs/release.md)** brings the doorbell’s available motion and recording settings to the dashboard. Check SD space, choose event recording and try **Take photo** in the [motion gallery](docs/intercom-card.md). Keep your linked entry, restart Home Assistant and refresh each dashboard. [Set up live view and talk](docs/live-view.md).
+**[Tuya Intercom 0.3.4](docs/release.md)** lets Audio Sentinel use a verified go2rtc audio stream. Check SD space, choose event recording and try **Take photo** in the [motion gallery](docs/intercom-card.md). Keep your linked entry, restart Home Assistant and refresh each dashboard. [Set up live view and talk](docs/live-view.md).
 
 ## Connect your existing doorbell
 

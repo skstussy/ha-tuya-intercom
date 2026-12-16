@@ -32,6 +32,10 @@ Verify an active Tuya source against the saved go2rtc configuration when playbac
 
 The card discovers linked Tuya motion and recording controls. Administrators can take a photo on demand or enable motion capture across restarts. See the [card guide](intercom-card.md).
 
+## 0.3.4
+
+Audio Sentinel tries the matched go2rtc audio stream before the native Tuya camera. The card shows which source delivered audio to the classifier.
+
 ### Test coverage
 
 | Check | Evidence |

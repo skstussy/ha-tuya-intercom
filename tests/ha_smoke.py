@@ -17,9 +17,77 @@ from custom_components.tuya_intercom import (
     diagnostics,
     door,
     media_player,
+    monitor,
     popup,
 )
 from custom_components.tuya_intercom.linked import LinkedRingSensor
+
+
+async def check_audio(hass):
+    """Exercise the real FFmpeg pipe with a generated, fragmented audio MP4."""
+    import numpy as np
+
+    source = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=480:sample_rate=8000:duration=2",
+        "-c:a",
+        "aac",
+        "-movflags",
+        "empty_moov+frag_keyframe+default_base_moof",
+        "-f",
+        "mp4",
+        "pipe:1",
+        stdout=asyncio.subprocess.PIPE,
+    )
+    data, _ = await source.communicate()
+    assert source.returncode == 0 and data
+
+    async def chunks(size):
+        for start in range(0, len(data), size):
+            yield data[start : start + size]
+
+    response = SimpleNamespace(status=200, content=SimpleNamespace(iter_chunked=chunks))
+    session = Mock()
+    session.get.return_value = AsyncMock(**{"__aenter__.return_value": response})
+    linked = SimpleNamespace(
+        hass=hass, camera="camera.test", device_id="sample", silence_until=0
+    )
+    sentinel = monitor.Sentinel(linked)
+    sentinel.sounds = ["knock"]
+    model = SimpleNamespace(np=np, classify=Mock(return_value={"knock": 0.8}))
+    with (
+        patch.object(monitor, "bridge_server", return_value="http://example.invalid/"),
+        patch.object(monitor, "discover", return_value=("front", None)) as discover,
+        patch.object(monitor, "async_get_clientsession", return_value=session),
+        patch.object(
+            monitor.camera, "async_get_stream_source", return_value=None
+        ) as native,
+    ):
+        try:
+            await sentinel.listen(model)
+        except ValueError:
+            # Finite fixture ends, so the native fallback gets a turn.
+            pass
+        assert sentinel.last and sentinel.last["sound"] == "knock"
+        assert model.classify.call_args.args[0].shape == (monitor.WINDOW,)
+        assert np.any(model.classify.call_args.args[0])
+        assert session.get.call_args.kwargs["params"]["src"] == "front"
+        assert session.get.call_args.kwargs["allow_redirects"] is False
+        native.assert_awaited_once_with(hass, "camera.test")
+        discover.return_value = (None, "ambiguous")
+        native.return_value = "rtsp://example.invalid/test"
+        with patch.object(sentinel, "decode") as decode:
+            await sentinel.listen(model)
+            decode.assert_awaited_once_with(
+                model, "camera.test", url=native.return_value
+            )
+        session.get.assert_called_once()
 
 
 async def main():
@@ -27,6 +95,7 @@ async def main():
     with TemporaryDirectory() as tmp:
         hass = HomeAssistant(tmp)
         hass.state = CoreState.running
+        await check_audio(hass)
         source = "event.front_door_doorbell_picture"
         hass.states.async_set(source, "unknown")
         sensor = LinkedRingSensor("tuya.testdoorbell_pic", 1, popup.async_show_camera)

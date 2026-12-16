@@ -40,6 +40,11 @@ class FakeFlow:
 
 
 stub = {
+    "aiohttp": module("aiohttp", ClientTimeout=Mock()),
+    "homeassistant.helpers.aiohttp_client": module(
+        "aiohttp_client", async_get_clientsession=Mock()
+    ),
+    "intercom.popup": module("popup", bridge_server=Mock(), discover=AsyncMock()),
     "intercom": module("intercom", __path__=[str(ROOT)]),
     "homeassistant": module(
         "homeassistant", config_entries=SimpleNamespace(ConfigFlow=FakeFlow)

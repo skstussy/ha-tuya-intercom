@@ -20,5 +20,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/skstussy/ha-tuya-intercom/issues",
   "requirements": ["numpy>=1.26.0,<3"],
-  "version": "0.3.3"
+  "version": "0.3.4"
 }

@@ -634,6 +634,7 @@
           <details>
             <summary><ha-icon icon="mdi:waveform"></ha-icon>Audio Sentinel<span id="sentinel"></span></summary>
             <section>
+              <p id="audioInfo" role="status" hidden></p>
               <p id="detection"></p>
               <section id="monitorSettings" hidden>
                 <p>Uses the doorbell microphone while dashboards are closed. Downloads the verified model on first start. Only monitor where permitted.</p>
@@ -846,6 +847,10 @@
         this.photo();
         this.settings();
         el("sentinel").textContent = data.sentinel;
+        const retrying = data.sentinel?.includes("retrying");
+        el("audioInfo").hidden = !retrying;
+        el("audioInfo").textContent = retrying ?
+          "No usable camera audio. Try Listen in Live view and check the go2rtc audio track. Retrying in 30 seconds." : "";
         el("detection").textContent = last ? last.sound.replaceAll("_", " ") + " · " +
           Math.round(last.confidence*100) + "% · " + new Date(last.time*1000).toLocaleString() : "No detections this session";
         el("monitorSettings").hidden = !data.admin;

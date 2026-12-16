@@ -1,13 +1,9 @@
-# Tuya Intercom 0.3.3
+# Tuya Intercom 0.3.4
 
-**Recording & motion** brings the controls exposed by your linked Tuya device onto the intercom card. Check SD capacity, adjust sensitivity and select event recording where supported. The card warns if Home Assistant cannot confirm a change. Some doorbells ignore the separate motion recording switch.
+**Audio Sentinel** now requests audio from the verified go2rtc stream first. This helps doorbells that play video through WebRTC while the native Tuya RTSP stream fails. If the stream cannot be verified or decoded, Sentinel tries the linked HA camera and retries after 30 seconds if necessary.
 
-**Motion gallery** adds **Take photo** and remembers your automatic capture choice across restarts. Snapshots use a verified go2rtc stream when available and fall back to the Home Assistant camera. Home Assistant keeps up to 20 images for users with access to the camera and its picture event. View SD video clips in Tuya Smart.
+1. Update, restart Home Assistant and refresh the dashboard. Keep your current Tuya integration and card.
+2. In **Audio Sentinel**, choose sounds and select **Start monitoring**. **Listening · go2rtc** or **Listening · Tuya** means the classifier has processed audio. Monitoring uses the doorbell microphone and continues while dashboards are closed. **Stop monitoring** releases the stream.
+3. If upgrading from 0.3.2, also review **Recording & motion** and re-enable **Motion gallery → Save motion photos** if desired. This choice now survives restarts. Audio monitoring always starts off.
 
-**Speaker playback** now uses the current Home Assistant HTTP application key to serve temporary audio clips. Failures identify the stage that failed without logging the clip URL. Audible playback still depends on go2rtc and camera support.
-
-1. Update the integration, restart Home Assistant and refresh each dashboard. Keep your current entries and card.
-2. Review **Recording & motion**. For event clips, choose **Events** before enabling **Video recording**. Check playback in Tuya Smart.
-3. As an administrator, try **Take photo**. To save future motion photos, turn on **Save motion photos** after upgrading from 0.3.2. Walk past the doorbell and check the gallery. The camera must send motion picture reports.
-
-[Card guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.3.3/docs/intercom-card.md) · [Live view and talk](https://github.com/skstussy/ha-tuya-intercom/blob/0.3.3/docs/live-view.md)
+[Card guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.3.4/docs/intercom-card.md) · [Recording and gallery changes in 0.3.3](https://github.com/skstussy/ha-tuya-intercom/releases/tag/0.3.3)

@@ -68,6 +68,8 @@ data:
 
 ## Audio Sentinel
 
+**Listening · go2rtc** means Sentinel has classified audio from the matched go2rtc stream. **Listening · Tuya** means it is using the linked camera’s native RTSP feed. If both fail, Sentinel retries in 30 seconds. Check **Live view → Listen** for sound and confirm go2rtc can provide a compatible audio track over fragmented MP4. A working WebRTC video stream alone cannot confirm audio support. Browser microphone permission is unnecessary for monitoring.
+
 Audio Sentinel uses the same local YAMNet classifier as [HA Hikvision Bridge](https://github.com/skstussy/ha-hikvision-bridge). The first start downloads the official model (about 15 MB) and verifies its SHA-256 digest. The doorbell audio stream may still travel through Tuya. HA runs FFmpeg and NumPy locally and discards the decoded audio after analysis.
 
 An administrator selects sounds and a minimum score, then chooses **Start monitoring**. The default selection includes 30 of 60 sounds. **Apply** updates a running monitor. **Stop monitoring** releases the stream. Monitoring uses the camera microphone independently of browser listening and continues when dashboards close. It starts off after a restart or integration reload. Only monitor where permitted. Continuous use can affect battery life, bandwidth, CPU and other viewers.
