@@ -18,7 +18,7 @@ from homeassistant.helpers.dispatcher import (
 )
 
 from .const import CONF_SOURCE, DOMAIN
-from .discovery import match_stream
+from .discovery import configured_aliases, hidden_tuya, match_stream
 
 SIGNAL = f"{DOMAIN}_live"
 URL = f"/{DOMAIN}/popup.js"
@@ -31,7 +31,7 @@ async def async_setup_popup(hass):
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, talk_route)
-    frontend.add_extra_js_url(hass, f"{URL}?v=0.3.1")
+    frontend.add_extra_js_url(hass, f"{URL}?v=0.3.2")
 
 
 def paired_camera(registry, source_id):
@@ -141,14 +141,34 @@ async def discover(hass, device_id):
         return None, "no_bridge"
     try:
         async with asyncio.timeout(4):
-            async with async_get_clientsession(hass).get(
+            session = async_get_clientsession(hass)
+            async with session.get(
                 urljoin(server, "api/streams"), allow_redirects=False
             ) as response:
-                if response.status == 200:
-                    return match_stream(
-                        await response.json(content_type=None), device_id
-                    )
-    except (ClientError, TimeoutError, ValueError):
+                if response.status != 200:
+                    return None, "offline"
+                streams = await response.json(content_type=None)
+            if not isinstance(streams, dict) or not any(
+                hidden_tuya(stream) for stream in streams.values()
+            ):
+                return match_stream(streams, device_id)
+            # An active Tuya producer drops its source from /api/streams. Verify
+            # the same live alias against the same server on every talk request.
+            async with session.get(
+                urljoin(server, "api/config"), allow_redirects=False
+            ) as response:
+                if response.status != 200:
+                    return None, "unverified"
+                raw = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    if len(raw) + len(chunk) > 1048576:
+                        return None, "unverified"
+                    raw.extend(chunk)
+            aliases = await hass.async_add_executor_job(
+                configured_aliases, bytes(raw), device_id
+            )
+            return match_stream(streams, device_id, aliases)
+    except (ClientError, TimeoutError, ValueError, RecursionError):
         # The response or exception can contain connection secrets.
         pass
     return None, "offline"

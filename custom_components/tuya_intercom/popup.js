@@ -13,6 +13,8 @@
     return panel?.component_name === "lovelace" || (!panel && !!window.loadCardHelpers);
   };
   let active, connection, unsubscribe;
+  // Per dashboard session only. No images, identifiers or history go to storage.
+  const lastRings = new Map();
 
   // The WebRTC Camera integration proxies signaling to its own go2rtc server.
   // Viewers negotiate receive-only tracks. Only the Talk action may request a mic.
@@ -150,8 +152,9 @@
       this.muted = true;
     }
 
-    open(camera, automatic) {
+    open(camera, automatic, test = false) {
       this.camera = camera;
+      this.test = test;
       this.heading.textContent = current().states[camera].attributes.friendly_name || camera;
       this.schedule(automatic);
       this.dialog.showModal();
@@ -172,8 +175,10 @@
     tick() {
       const seconds = Math.ceil((this.deadline - Date.now()) / 1000);
       if (this.deadline && seconds <= 0) return this.dismiss();
-      this.status.textContent = (this.deadline ? "Doorbell • " + seconds + "s" : "Live view") +
+      this.status.textContent = (this.deadline ? (this.test ? "Test" : "Doorbell") + " • " + seconds + "s" : "Live view") +
         (this.playback ? " · " + this.playback : "");
+      const report = this.ringReport;
+      if (report && this.playback) report.result = this.playback;
     }
 
     async load() {
@@ -245,7 +250,7 @@
         this.watchdog = setTimeout(() => this.failed(), 15000);
         this.fallbackTimer = setTimeout(() => {
           if (this.playback === "Connecting…" || this.videoFailed) this.fallback();
-        }, 5500);
+        }, 1500);
         this.view.append(player);
       } catch { this.failed(); }
     }
@@ -330,6 +335,7 @@
         restricted: "Your account cannot use named WebRTC streams.",
         ambiguous: "Multiple go2rtc streams match this doorbell. Talk is off.",
         missing: "No matching Tuya Smart stream in go2rtc.",
+        unverified: "Cannot verify the active Tuya stream. Check local go2rtc configuration access.",
         no_bridge: "For talk, connect Tuya Smart to go2rtc with WebRTC Camera.",
         offline: "The WebRTC Camera server is unavailable."
       })[this.route.reason] || "Two-way audio is unavailable for this camera.";
@@ -350,8 +356,13 @@
       const fail = error => {
         if (session.signal.aborted || this.call !== session) return;
         this.stop();
-        this.note.textContent = error?.name === "NotAllowedError" ?
-          "Microphone permission denied." : "Talk connection failed. Check the doorbell audio stream.";
+        this.note.textContent = ({
+          NotAllowedError: "Microphone permission denied.",
+          NotFoundError: "No microphone found on this device.",
+          NotReadableError: "Microphone unavailable. Check other apps using it.",
+          RouteChanged: "Cannot verify this doorbell. Close and reopen live view.",
+          SpeakerBusy: "The doorbell speaker is in use."
+        })[error?.name] || "Talk connection failed. Check the doorbell audio stream.";
       };
       try {
         await command(this.camera, "talk");
@@ -365,7 +376,8 @@
         // Recheck the exact device association immediately before opening a microphone.
         const latest = await routeFor(this.camera);
         if (session.signal.aborted) return;
-        if (!latest.allowed || !latest.stream || latest.stream !== this.route.stream) return fail();
+        if (!latest.allowed || !latest.stream || latest.stream !== this.route.stream)
+          return fail({name: "RouteChanged"});
         await bridge(current(), latest.stream, session.signal, stream => {
           if (session.signal.aborted) return;
           if (document.hidden || !this.isConnected) return this.stop();
@@ -382,7 +394,7 @@
           this.view.append(this.remote);
           this.note.textContent = "Microphone on";
         }, fail, true);
-      } catch (error) { fail(error); }
+      } catch (error) { fail(error?.code === "busy" ? {name: "SpeakerBusy"} : error); }
     }
 
     stop() {
@@ -422,16 +434,26 @@
   }
   customElements.define("tuya-intercom-view", LiveView);
 
-  function show(camera, automatic) {
+  function show(camera, automatic, test = false) {
     if (!current()?.states?.[camera] || !camera.startsWith("camera.")) return;
+    let report;
+    if (automatic && !test) {
+      report = { time: new Date().toLocaleTimeString(), result: "Opening…" };
+      lastRings.set(camera, report);
+    }
     if (active?.camera === camera) {
+      if (report) {
+        active.test = false;
+        active.ringReport = report;
+      }
       active.schedule(automatic && !!active.deadline);
       return;
     }
     active?.dismiss();
     active = document.createElement("tuya-intercom-view");
     root().shadowRoot.append(active);
-    active.open(camera, automatic);
+    active.ringReport = report;
+    active.open(camera, automatic, test);
   }
 
   function sync() {
@@ -440,6 +462,7 @@
         !dashboard(hass) || hass.connection?.connected === false)) active.dismiss();
     active?.tick();
     if (connection === hass?.connection) return;
+    lastRings.clear();
     unsubscribe?.().catch(() => {});
     unsubscribe = undefined;
     connection = hass?.connection;
@@ -495,6 +518,8 @@
           .hero small{color:#b8e5f5;display:block;margin-top:3px}
           .hero ha-icon{--mdc-icon-size:30px}
           #live{color:#072c3d;background:#a5e8ff}
+          #test{background:#ffffff17;color:white;border:1px solid #ffffff55}
+          #ringResult:not(:empty){display:block;padding:10px 18px;color:var(--secondary-text-color)}
           summary,button,select{cursor:pointer}
           button,select,input{font:inherit;border:0;background:var(--secondary-background-color,#eef2f6);
             color:inherit;border-radius:18px;min-height:42px;padding:0 14px;max-width:100%;box-sizing:border-box}
@@ -521,8 +546,10 @@
           <div class="hero">
             <ha-icon icon="mdi:doorbell-video"></ha-icon>
             <div><strong id="name"></strong><small id="storage">Checking storage…</small></div>
+            <button id="test" title="Open a muted 30-second test on this screen only">Test popup</button>
             <button id="live">Live view</button>
           </div>
+          <small id="ringResult" role="status"></small>
           <details id="photos">
             <summary><ha-icon icon="mdi:image-multiple-outline"></ha-icon>Motion gallery<span id="count"></span></summary>
             <section>
@@ -562,6 +589,7 @@
           <small role="alert" id="error"></small>
         </ha-card>`;
       const el = this.$;
+      el("test").onclick = () => show(this.camera, true, true);
       el("live").onclick = () => show(this.camera, false);
       el("photos").ontoggle = () => this.photo();
       el("older").onclick = () => this.photo(1);
@@ -587,7 +615,7 @@
     }
     connectedCallback() {
       this.fetch();
-      this.timer = setInterval(() => { if (!document.hidden) this.fetch(); }, 8000);
+      this.timer = setInterval(() => { if (!document.hidden) { this.refresh(); this.fetch(); } }, 8000);
     }
     disconnectedCallback() {
       clearInterval(this.timer);
@@ -606,7 +634,10 @@
       const state = this._hass.states[this.camera];
       const name = state?.attributes.friendly_name || this.camera;
       if (this.$("name").textContent !== name) this.$("name").textContent = name;
-      this.$("live").disabled = !state;
+      this.$("test").disabled = this.$("live").disabled = !state;
+      const report = state && lastRings.get(this.camera);
+      const label = report ? "Last ring on this screen · " + report.time + " · " + report.result : "";
+      if (this.$("ringResult").textContent !== label) this.$("ringResult").textContent = label;
     }
     async service(domain, action, values = {}) {
       try {

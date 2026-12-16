@@ -99,6 +99,33 @@ async def main():
                 assert popup.linked_device_id(test_hass, "camera.front") == "sample"
                 assert popup.linked_device_id(test_hass, "camera.other") is None
             assert await popup.discover(hass, "sample") == (None, "no_bridge")
+
+            # Re-check a playing Tuya alias when the live producer hides its URL.
+            async def chunks(_size):
+                yield b"streams:\n  front:\n    - tuya://example.invalid?device_id=sample\n"
+
+            session = Mock()
+            streams = AsyncMock(status=200)
+            streams.json.return_value = {
+                "front": {"producers": [{"format_name": "tuya/webrtc"}]}
+            }
+            config = Mock(status=200)
+            config.content.iter_chunked = chunks
+            session.get.side_effect = [
+                AsyncMock(**{"__aenter__.return_value": response})
+                for response in (streams, config)
+            ]
+            with (
+                patch.object(
+                    popup, "bridge_server", return_value="http://example.invalid/"
+                ),
+                patch.object(popup, "async_get_clientsession", return_value=session),
+            ):
+                assert await popup.discover(hass, "sample") == ("front", "matched")
+                assert session.get.call_count == 2
+                session.get.assert_called_with(
+                    "http://example.invalid/api/config", allow_redirects=False
+                )
             await sensor.async_added_to_hass()
             assert sensor.available and not sensor.is_on
             hass.states.async_set(

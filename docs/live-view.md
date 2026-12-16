@@ -14,6 +14,8 @@ The five-second Ring sensor and the popup have separate timers. A new picture ca
 
 ## Check the door at any time
 
+Use **Test popup** on the card to open a 30-second muted preview on this screen. It does not trigger the Ring sensor, automations or other dashboards. A real press can leave a **Last ring on this screen** message with the time and player status. It lasts for the current page session. The message describes playback on this screen only.
+
 Edit the dashboard, choose **Add card → Manual**, and substitute the camera entity from the Tuya device.
 
 ```yaml
@@ -43,6 +45,8 @@ If talk works only in Tuya Smart, try this experimental route. The standard Tuya
 4. Tap **Talk** and ask someone at the door to confirm they hear you. Confirm incoming sound with **Listen**. The microphone indicator shows the local microphone state. It cannot confirm that sound reached the speaker.
 
 The named stream path requires unrestricted entity read access in addition to camera control. Keep existing account restrictions in place. The built-in camera view can still work without talk.
+
+When go2rtc hides the source during playback, Home Assistant verifies the active Tuya alias against the same server’s saved configuration. This reads the YAML in memory on the HA server and checks for one direct source with the expected device ID. Keep the management API private. If the config is unavailable or disagrees with the doorbell, close the player, check the saved stream and try again. Never post that file or copy its contents into a card.
 
 | Popup message | Check |
 | --- | --- |

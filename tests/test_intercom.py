@@ -87,6 +87,50 @@ class DiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.source = {"url": "tuya://example.invalid?resolution=hd&device_id=unit123"}
         self.stream = {"producers": [self.source]}
+        self.active = {"producers": [{"format_name": "tuya/webrtc", "medias": []}]}
+
+    def test_active_stream_needs_saved_device_match(self):
+        live = {"front": self.active}
+        self.assertEqual(discovery.match_stream(live, "unit123"), (None, "missing"))
+        for src in (self.source["url"], [self.source["url"]]):
+            raw = json.dumps({"streams": {"front": src}}).encode()
+            verified = discovery.configured_aliases(raw, "unit123")
+            self.assertEqual(verified, {"front"})
+            self.assertEqual(
+                discovery.match_stream(live, "unit123", verified), ("front", "matched")
+            )
+            self.assertFalse(discovery.configured_aliases(raw, "other"))
+            live_with_duplicate = dict(live, second=self.stream)
+            self.assertEqual(
+                discovery.match_stream(live_with_duplicate, "unit123", verified),
+                (None, "ambiguous"),
+            )
+
+    def test_active_stream_config_rejects_mixed_and_duplicate_sources(self):
+        url = self.source["url"]
+        for raw in (
+            "not: [yaml",
+            "streams: []",
+            f"streams:\n  front: {url}\n  front: other",
+            f"streams:\n  front:\n    - {url}\n    - other",
+            f"streams:\n  front: {url}\nstreams: {{}}",
+            f"streams:\n  front: {url}&device_id=other",
+        ):
+            self.assertFalse(discovery.configured_aliases(raw, "unit123"))
+
+    def test_config_never_overrides_visible_or_unrelated_producer(self):
+        for producers in (
+            [{"format_name": "tuya/webrtc", "url": "tuya://host?device_id=other"}],
+            [{"format_name": "rtsp"}],
+            [{"format_name": "tuya/webrtc"}, self.source],
+            [None],
+            [],
+            [{}],
+        ):
+            live = {"front": {"producers": producers}}
+            self.assertEqual(
+                discovery.match_stream(live, "unit123", {"front"}), (None, "missing")
+            )
 
     def test_renamed_stream_is_discovered_by_device(self):
         streams = {
