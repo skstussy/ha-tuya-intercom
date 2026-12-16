@@ -6,7 +6,7 @@
 
 Find out what your Tuya video doorbell sends when someone presses the button. Keep your existing camera, check the event history and build a Home Assistant notification that you can test at the door.
 
-[Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/tuya-door-bell/releases)
+[Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
 **Project status** · [0.1.0](docs/versions.md) is an experimental Tuya OpenAPI integration. The [0.2.0 preview](docs/versions.md#020-preview) adds a short Ring signal from an existing Tuya event. It has passed simulated tests and is awaiting a physical doorbell test. It is not included in 0.1.0.
 
@@ -47,6 +47,6 @@ entities:
 
 ## Help and contributions
 
-Read the [guides](docs/index.md) or [report an issue](https://github.com/skstussy/tuya-door-bell/issues). Include the model, versions and what changed during the press and walk-by tests. Keep device IDs, keys, raw diagnostics, images and stream links private.
+Read the [guides](docs/index.md) or [report an issue](https://github.com/skstussy/ha-tuya-intercom/issues). Include the model, versions and what changed during the press and walk-by tests. Keep device IDs, keys, raw diagnostics, images and stream links private.
 
 Independent community project developed with generative AI assistance. [Ko-fi](https://ko-fi.com/skstussy43571) · [PayPal](https://www.paypal.com/donate/?hosted_button_id=G2PU9CH6A53HU) · [MIT license](LICENSE)

@@ -26,4 +26,4 @@ This development build is awaiting hardware validation. The files in the 0.1.0 s
 | Button press versus motion | Physical comparison pending. |
 | Live video and call controls | No verified model-specific result. Two-way audio is outside this preview. |
 
-Check [GitHub Releases](https://github.com/skstussy/tuya-door-bell/releases) before upgrading. A version number in a manifest does not establish that a release has been published.
+Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

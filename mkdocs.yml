@@ -1,5 +1,5 @@
 site_name: Tuya Intercom
-repo_url: https://github.com/skstussy/tuya-door-bell
+repo_url: https://github.com/skstussy/ha-tuya-intercom
 theme:
   name: material
   features:

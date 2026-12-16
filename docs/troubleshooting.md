@@ -26,4 +26,4 @@ Open the camera and check playback. *Idle* describes the current state. It does 
 
 ## Report a problem
 
-[Open an issue](https://github.com/skstussy/tuya-door-bell/issues) with your model, versions, setup path, expected result and actual result. Include only the relevant field names or a short sanitized error. Version 0.1.0 debug logs can include signed stream URLs. Never post the original logs or diagnostics.
+[Open an issue](https://github.com/skstussy/ha-tuya-intercom/issues) with your model, versions, setup path, expected result and actual result. Include only the relevant field names or a short sanitized error. Version 0.1.0 debug logs can include signed stream URLs. Never post the original logs or diagnostics.

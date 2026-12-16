@@ -4,10 +4,10 @@ For a dashboard or picture notification, try the [built-in Tuya examples](exampl
 
 ## Marketplace
 
-Home Assistant 2026.11 and later includes [Marketplace](https://www.home-assistant.io/integrations/marketplace/). Its GitHub connection can read public repositories only. This procedure applies once the repository is public.
+Home Assistant 2026.11 and later includes [Marketplace](https://www.home-assistant.io/integrations/marketplace/). Its GitHub connection can read public repositories only.
 
 1. Back up Home Assistant. Sign in as an administrator and open **Settings → Marketplace**.
-2. Choose **Add from link**. Paste `https://github.com/skstussy/tuya-door-bell` and select **Add**. Choose **Integration** if asked.
+2. Choose **Add from link**. Paste `https://github.com/skstussy/ha-tuya-intercom` and select **Add**. Choose **Integration** if asked.
 3. Open **Tuya Intercom**. Check which version or branch is offered, install it and follow the restart prompt.
 4. Go to **Settings → Devices & services → Add integration → Tuya Intercom** and follow [Cloud setup](configuration.md) for 0.1.0.
 
