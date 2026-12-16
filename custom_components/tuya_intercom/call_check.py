@@ -15,6 +15,7 @@ REPORTS = {
     "initiative_message": "Device message",
 }
 VERBS = {
+    "accept",
     "answer",
     "answered",
     "hangup",
@@ -48,15 +49,14 @@ def observation(protocol, data, device, dedicated, salt):
         or not isinstance(data, dict)
     ):
         return None
-    if data.get("cid") or any(
-        data.get(k) not in (None, "", device) for k in ("gwId", "devId", "deviceId")
+    nested = data.get("data") if protocol == 308 else None
+    layers = [data, nested] if isinstance(nested, dict) else [data]
+    ids = [row.get(k) for row in layers for k in ("gwId", "devId", "deviceId")]
+    if any(row.get("cid") for row in layers) or any(
+        value not in (None, "", device) for value in ids
     ):
         return None
-    if not dedicated and device not in (
-        data.get("devId"),
-        data.get("gwId"),
-        data.get("deviceId"),
-    ):
+    if not dedicated and device not in ids:
         return None
     token = data.get("messageId") or data.get("msgId")
     if protocol == 43:
@@ -66,6 +66,8 @@ def observation(protocol, data, device, dedicated, salt):
         label = "43 · " + kind
         token = token or data.get("edata")
     else:
+        data = layers[-1]
+        token = data.get("eData") or data.get("messageId") or token
         label = "308 · Call signal"
         for field in FIELDS:
             value = data.get(field)

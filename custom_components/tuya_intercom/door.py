@@ -23,6 +23,7 @@ from .answer import Attendant
 from .audio_model import SOUNDS
 from .call_check import CallCheck
 from .const import CONF_SOURCE, DOMAIN
+from .feedback import Feedback
 from .incoming import relay
 from .monitor import Sentinel
 from .popup import PICKUP, bridge_server, discover, linked_device_id, paired_camera
@@ -84,6 +85,7 @@ class Door:
         self.talk_owner = None
         self.latest_ring = None
         self.call_check = CallCheck(self)
+        self.feedback = Feedback(self)
         self.cast_owner = None
         self.cast_until = 0
         self.lock = asyncio.Lock()
@@ -96,6 +98,7 @@ class Door:
 
     def new_ring(self, sensor, source, camera, ring):
         self.latest_ring = (sensor, source, camera, ring, monotonic() + 60)
+        self.feedback.ring(ring)
         self.call_check.note("HA ring")
 
     def pickup(self, owner, ring):
@@ -129,6 +132,7 @@ class Door:
         entity = self.camera
         device_id = linked_device_id(self.hass, entity) if entity else None
         if device_id != self.device_id:
+            self.feedback.reset()
             if self.listener:
                 self.listener()
                 self.listener = None
@@ -160,6 +164,7 @@ class Door:
         )
 
     async def close(self, event=None):
+        self.feedback.reset()
         await self.call_check.stop()
         await self.video.close()
         if self.audio_task:
@@ -251,6 +256,7 @@ class Door:
             "clips": self.video.files if user.is_admin else [],
             "sd_linked": bool(self.entry.data.get("sd")),
             "call_check": self.call_check.summary() if user.is_admin else None,
+            "feedback": self.feedback.summary() if user.is_admin else None,
             "recording": self.video.status if user.is_admin else "",
             "controls": controls,
             "writable": [
@@ -366,6 +372,9 @@ def listen(hass, connection, msg):
                 "talk",
                 "pickup",
                 "call_check",
+                "check_pickup",
+                "arm_pickup",
+                "call_status",
                 "end",
                 "answer",
                 "test_voice",
@@ -426,6 +435,22 @@ async def door_command(hass, connection, msg):
         connection.send_error(msg["id"], "unavailable", "Linked camera unavailable")
         return
     action = msg.get("action", "status")
+
+    def can_test():
+        device = door.device_id
+        return (
+            user.is_admin
+            and check(entity, POLICY_CONTROL)
+            and check(entity, POLICY_READ)
+            and check(door.source, POLICY_READ)
+            and entity == door.camera
+            and bool(device)
+            and device == linked_device_id(hass, entity)
+            and device in (door.entry.data.get("sd") or {}).get("device_local_keys", {})
+            and hass.data.get(DOMAIN, {}).get(door.entry.entry_id) is door
+            and not door.video.closed
+        )
+
     if action == "image":
         image = next((p for p in door.saved if p["time"] == msg.get("timestamp")), None)
         connection.send_result(msg["id"], image)
@@ -435,7 +460,11 @@ async def door_command(hass, connection, msg):
             connection.send_error(msg["id"], "unauthorized", "Camera control required")
             return
         if action == "pickup":
-            connection.send_result(msg["id"], door.pickup(connection, msg.get("ring")))
+            token = msg.get("ring")
+            accepted = door.pickup(connection, token)
+            connection.send_result(msg["id"], accepted)
+            if accepted:
+                await door.feedback.pickup(connection, token, can_test)
             return
         if action == "talk":
             if door.talk_until > monotonic() and door.talk_owner is not connection:
@@ -448,6 +477,7 @@ async def door_command(hass, connection, msg):
             if door.speaker and door.speaker.playing:
                 await door.speaker.async_media_stop()
         elif door.talk_owner is connection:
+            door.feedback.cancel.set()
             door.call_check.note("HA Talk released")
             door.talk_owner = None
             door.talk_until = 0
@@ -456,6 +486,25 @@ async def door_command(hass, connection, msg):
         return
     if action != "status" and not user.is_admin:
         connection.send_error(msg["id"], "unauthorized", "Administrator required")
+        return
+    if action in ("check_pickup", "arm_pickup", "call_status"):
+        try:
+            if not door.resolve() or not can_test():
+                raise ValueError
+            if action == "check_pickup":
+                await door.feedback.check(can_test)
+            elif action == "call_status":
+                await door.feedback.read_status(can_test)
+            else:
+                door.feedback.arm(msg.get("enabled", False))
+            if not can_test():
+                raise ValueError
+        except ValueError:
+            connection.send_error(
+                msg["id"], "unavailable", "Tuya call check unavailable"
+            )
+            return
+        connection.send_result(msg["id"], door.summary(user))
         return
     if action == "call_check":
         if msg.get("enabled"):

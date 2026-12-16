@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.5.3](docs/release.md)** recovers missing camera messaging settings for existing SD links. The card also includes [read-only call diagnostics](docs/intercom-card.md#call-diagnostics). Tuya Smart may still ring. [Set up recording and playback](docs/intercom-card.md#recordings). Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md).
+**[Tuya Intercom 0.5.4](docs/release.md)** adds a [Tuya pickup support check](docs/intercom-card.md#call-diagnostics) for a linked doorbell. Native pickup is experimental and off by default. Tuya Smart may still ring. [Set up recording and playback](docs/intercom-card.md#recordings). Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md).
 
 ## Connect your existing doorbell
 

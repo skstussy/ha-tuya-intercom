@@ -13,6 +13,18 @@ Tap **Incoming call** to open the video here with sound on. On-demand **Live vie
 
 **Answered in HA** means a dashboard reported a live Talk microphone for that ring within one minute. This clears matching HA banners without closing other viewers. It cannot confirm that a visitor heard you or that Tuya Smart stopped ringing. **End call** releases the local viewer. If the doorbell stays red, use Tuya Smart to manage the physical call.
 
+### Tuya pickup
+
+If you already linked the camera by QR for [SD access](#recordings), open **Call diagnostics → Check support** as an administrator with camera control. This reads the paired device and product details using the saved Tuya session. **Read call status** separately requests Tuya’s latest status for this doorbell. Some accounts or models may return no status or an outdated one. Neither check sends a command.
+
+**Enable one pickup** appears only when the paired product offers a writable `ipc_doorbell_fb` enum with `answered`. The test expires five minutes after the support check or on reload. To use it, enable it before a new physical press. Open **Incoming call** and start **Talk** as an administrator within 30 seconds. The first matching HA pickup consumes the test. A camera viewer without administrator access can still use their existing Talk permissions, but cannot send a Tuya answer.
+
+Before sending, HA checks the Talk owner, ring, camera and Tuya ringing status. The request addresses the device. Tuya’s feedback setting has no per-call identifier. Avoid testing during overlapping calls. Listen, the local test banner and the answering service cannot send it. A gateway acknowledgement only means Tuya accepted a request. Check whether the phone actually stops ringing.
+
+**End call** closes the local media connection. There is no verified native hang-up command for this type. Declining a new call would be a different action. Use **Read call status** after closing to compare with the outdoor indicator. [Tuya describes separate call protocols](https://developer.tuya.com/en/docs/app-development/android-doorbell?id=Kalemt2dq2tjw) for different doorbell types.
+
+### Watch events
+
 Administrators with camera control can run a two-minute check.
 
 - **Watch HA** observes the linked doorbell’s selected device reports, HA ring, Talk and release. It needs no additional login.

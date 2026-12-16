@@ -68,6 +68,10 @@ Talk acknowledges the matching incoming call across connected HA dashboards. [Ca
 
 A linked camera missing its messaging version gets a device detail lookup when an administrator requests the SD catalog. The reader verifies the local key and uses only the paired camera’s settings.
 
+## 0.5.4
+
+Check for Tuya answer feedback and read the reported call state through an existing QR link. A one-ring test is available for verified writable products. Nested call events are recognized by the read-only watcher. Talk requests browser echo cancellation and noise suppression. Native pickup and physical release require device verification.
+
 ### Test coverage
 
 | Check | Evidence |

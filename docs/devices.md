@@ -35,6 +35,8 @@ On 0.4.2, a physical press with the camera idle produced the normal dialing soun
 
 On 0.4.3, the owner heard outdoor sound through **Listen** without selecting the alternate audio route. The cause of earlier silence remains unknown. Simultaneous two-way audio, manual clips and native SD reads still require an on-device test.
 
+On 0.5.3 the linked SD reader opened a recording. A physical call appeared as Tuya message 43 with type `doorbell`. The outdoor indicator cleared when the owner answered in Tuya Smart, before using Talk. The short comparison trace showed no matching 308 event. The built-in integration’s command list alone cannot confirm whether the app account offers answer feedback.
+
 ## Report another model
 
 Use the device’s **Download diagnostics** action locally. For a public issue, type only the model, firmware if known, Home Assistant version, integration version and relevant field names from `status` and `function`. Include the results of the three physical tests above.

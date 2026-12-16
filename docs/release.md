@@ -1,7 +1,7 @@
-# Tuya Intercom 0.5.3
+# Tuya Intercom 0.5.4
 
-If **Find days** and **Load day** previously stopped with a missing camera messaging version, keep your SD link. After restarting Home Assistant, refresh your dashboard, close other viewers and try **Recordings → SD card → Find days**.
+After restarting Home Assistant, refresh your dashboard. With your existing QR link, open **Call diagnostics → Check support** to see whether your doorbell offers answer feedback. **Read call status** checks what Tuya currently reports. Both are read-only and require administrator access and camera control.
 
-The reader can use the existing Tuya session to request detailed settings for the paired doorbell. It verifies the camera and saved key. If Tuya still omits the messaging version, a manual index request can try the library’s default 2.2 format. A successful index response is required before using that fallback for video. Recovered settings stay in memory until the integration reloads.
+On supported products, **Enable one pickup** lets an administrator test sending an answer to Tuya when **Talk** starts on a new ring. This is off by default. No background camera connection is added. Talk also requests browser echo cancellation and noise suppression.
 
-This repair addresses the missing version. Playback still depends on camera and SD card support. [Recording and playback guide](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.3/docs/intercom-card.md#recordings)
+Native pickup remains experimental. **End call** releases HA media. There is no verified physical hang-up command for this call type. [Test instructions and limitations](https://github.com/skstussy/ha-tuya-intercom/blob/0.5.4/docs/intercom-card.md#call-diagnostics)

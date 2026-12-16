@@ -164,7 +164,8 @@
         let track, outbound;
         if (talk) {
           microphone = talk === true ? await navigator.mediaDevices.getUserMedia({
-            audio: { channelCount: { ideal: 1 }, autoGainControl: { ideal: true } }
+            audio: { channelCount: { ideal: 1 }, autoGainControl: { ideal: true },
+              echoCancellation: { ideal: true }, noiseSuppression: { ideal: true } }
           }) : talk.stream;
           if (signal.aborted) {
             microphone.getTracks().forEach(track => track.stop());
@@ -1422,6 +1423,19 @@
                 <button id="watchApp">Watch HA + Tuya</button>
               </div>
               <p id="signalLog" style="white-space:pre-line" role="status"></p>
+              <div id="pickupCheck" hidden>
+                <strong>Tuya pickup</strong>
+                <p>Check support or read the current call status using your linked Tuya account. Both checks are read-only.</p>
+                <div class="pair">
+                  <button id="checkPickup">Check support</button>
+                  <button id="callStatus">Read call status</button>
+                </div>
+                <p id="pickupStatus" role="status"></p>
+                <div id="pickupTest" hidden>
+                  <p>For one new ring within five minutes of the check, an administrator tapping Talk within 30 seconds can send an answer to Tuya. End call closes HA media. This test cannot send a native hang-up.</p>
+                  <button id="armPickup">Enable one pickup</button>
+                </div>
+              </div>
             </section>
           </details>
           <small role="alert" id="error"></small>
@@ -1454,6 +1468,9 @@
       el("test").onclick = () => announce(this.camera, null, el("inline"));
       el("watchHA").onclick = () => this.fetch("call_check",{enabled:!this.data?.call_check?.active});
       el("watchApp").onclick = () => this.fetch("call_check",{enabled:true,native:true});
+      el("checkPickup").onclick = () => this.fetch("check_pickup");
+      el("callStatus").onclick = () => this.fetch("call_status");
+      el("armPickup").onclick = () => this.fetch("arm_pickup",{enabled:!this.data?.feedback?.armed});
       el("live").onclick = () => openInline(this.camera, el("inline"), false);
       el("photos").ontoggle = () => this.photo();
       el("older").onclick = () => this.photo(1);
@@ -1964,6 +1981,8 @@
       const el = this.$;
       if (action !== "status") {
         this.pendingAction = action;
+          if (["check_pickup","call_status","arm_pickup"].includes(action))
+            el("pickupStatus").textContent = "Checking…";
         if (action === "test_voice") {
           el("voiceTest").disabled = true;
           el("answerInfo").textContent = "Sending voice test…";
@@ -1977,6 +1996,13 @@
         this.data = data;
         const check = data.admin && data.call_check;
         el("signals").hidden = !check;
+        const feedback = data.admin && data.sd_linked && data.feedback;
+        el("pickupCheck").hidden = !feedback;
+        el("checkPickup").disabled = el("callStatus").disabled = !!(feedback?.busy || feedback?.armed);
+        el("pickupStatus").textContent = feedback?.status || "";
+        el("pickupTest").hidden = !feedback?.available && !feedback?.armed;
+        el("armPickup").disabled = !!feedback?.busy;
+        el("armPickup").textContent = feedback?.armed ? "Cancel pickup test" : "Enable one pickup";
         el("signalStatus").textContent = check?.state || "";
         el("signalLog").textContent = check?.events?.join("\n") || (check?.active ? "Waiting for signals…" : "");
         el("watchHA").textContent = check?.active ? "Stop check" : "Watch HA";
@@ -2094,6 +2120,8 @@
         } else if (action === "test_voice") {
           if (this.data) this.answering(this.data);
           el("answerError").textContent = "Voice test failed. Check the local pipeline, speaker volume and go2rtc playback.";
+        } else if (["check_pickup","call_status","arm_pickup"].includes(action)) {
+          el("pickupStatus").textContent = "Check camera control permission and try again.";
         } else if (action === "call_check") {
           el("signalLog").textContent = "Could not change the check. Close SD playback and check camera access.";
         } else if (action === "answer" || action === "delete_mail") {

@@ -84,6 +84,7 @@ with patch.dict(sys.modules, stub):
         device_manager,
         diagnostics,
         discovery,
+        feedback,
         incoming,
         linked,
         monitor,
@@ -165,6 +166,32 @@ class CallCheckTests(unittest.IsolatedAsyncioTestCase):
             "private", str(parse(self.message(308, action="private-token")))
         )
 
+    def test_nested_call_event(self):
+        inside = {"devId": "front", "event": "accept", "eData": "private-token"}
+        msg = {"type": "ac_doorbell", "data": inside}
+        result = call_check.observation(308, msg, "front", False, b"salt")
+        self.assertIn("accept", result[1])
+        self.assertNotIn("private", str(result))
+        self.assertEqual(
+            result[2],
+            call_check.observation(
+                43,
+                {"devId": "front", "etype": "doorbell", "edata": "private-token"},
+                "front",
+                False,
+                b"salt",
+            )[2],
+        )
+        for bad in ({"devId": "other"}, {"cid": "other"}):
+            self.assertIsNone(
+                call_check.observation(308, {**msg, **bad}, "front", False, b"salt")
+            )
+            self.assertIsNone(
+                call_check.observation(
+                    308, {"devId": "front", "data": bad}, "front", False, b"salt"
+                )
+            )
+
     async def test_read_only(self):
         seen = asyncio.Event()
 
@@ -216,6 +243,174 @@ class CallCheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.check.lines), 16)
         self.assertNotIn("too late", str(self.check.summary()))
         self.door.hass.async_add_executor_job.assert_not_awaited()
+
+
+class FeedbackTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.row = {
+            "id": 42,
+            "code": "ipc_doorbell_fb",
+            "mode": "rw",
+            "property": {"type": "enum", "range": ["answered", "refused"]},
+        }
+        self.product = {
+            "id": "camera",
+            "productVer": "v1",
+            "schemaInfo": {"schema": json.dumps([self.row])},
+        }
+        self.owner = object()
+        self.calls = []
+        self.states = [0, 3]
+        self.record = {
+            "devId": "front",
+            "localKey": "testkey",
+            "productId": "camera",
+            "productVer": "v1",
+        }
+        self.data = {
+            "native_app_session": {"device_fingerprint": "secret"},
+            "device_local_keys": {"front": "testkey"},
+        }
+        self.door = SimpleNamespace(
+            entry=SimpleNamespace(data={"sd": self.data}),
+            device_id="front",
+            video=SimpleNamespace(closed=False),
+            latest_ring=None,
+            talk_owner=self.owner,
+            talk_until=float("inf"),
+            hass=SimpleNamespace(
+                async_add_executor_job=AsyncMock(
+                    side_effect=lambda fn, *args: fn(*args)
+                )
+            ),
+        )
+        self.test = feedback.Feedback(self.door)
+        self.enterContext(patch.dict(sys.modules, stub))
+        gateway = self.enterContext(patch.object(feedback, "gateway_for")).return_value
+        gateway.call_with_saved_session.side_effect = self.api
+        self.enterContext(patch.object(feedback.asyncio, "sleep", new=AsyncMock()))
+
+    def api(self, name, version, body, saved, params):
+        self.calls.append((name, body))
+        if name == "m.ipc.doorbell.call.status.get":
+            return {"callStatus": self.states.pop(0)}
+        return {
+            "tuya.m.location.list": [{"gid": 1}],
+            "tuya.m.my.group.device.list": [{"devId": "other"}, self.record],
+            "thing.m.device.get": self.record,
+            "m.life.app.smart.local.device.list": {},
+            "thing.m.device.ref.info.list": [self.product],
+            "thing.m.device.dp.publish": True,
+        }[name]
+
+    def writes(self):
+        return [body for name, body in self.calls if name.endswith(".publish")]
+
+    def test_unique_writable_answer_only(self):
+        self.assertIsNone(feedback.answer_dp([{"code": "doorbell_event"}]))
+        for obj in (
+            {"id": "0"},
+            {"id": "42.0"},
+            {"mode": "ro"},
+            {"property": {"type": "enum", "range": ["refused"]}},
+            {"property": {"type": "string", "range": ["answered"]}},
+        ):
+            with self.assertRaises(ValueError):
+                feedback.answer_dp([{**self.row, **obj}])
+        with self.assertRaises(ValueError):
+            feedback.answer_dp([self.row, {"id": "42", "code": "other"}])
+
+    async def test_read_only_until_one_matching_pickup(self):
+        await self.test.check(lambda: True)
+        self.assertTrue(self.test.summary()["available"])
+        self.test.ring("previous")
+        self.test.arm(True)
+        await self.test.pickup(self.owner, "previous", lambda: True)
+        self.test.ring("fresh")
+        self.assertEqual(self.writes(), [])
+        await self.test.pickup(self.owner, "fresh", lambda: True)
+        await self.test.pickup(self.owner, "fresh", lambda: True)
+        self.test.ring("later")
+        await self.test.pickup(self.owner, "later", lambda: True)
+        self.assertEqual(
+            self.writes(),
+            [{"devId": "front", "gwId": "front", "dps": '{"42":"answered"}'}],
+        )
+        self.assertIn("reports answered", self.test.summary()["status"])
+        self.assertFalse(self.test.summary()["armed"])
+        for value in ("front", "testkey", "secret", "42"):
+            self.assertNotIn(value, str(self.test.summary()))
+
+    async def test_no_wrong_device_or_product(self):
+        for change in (
+            {"devId": "other"},
+            {"localKey": "other"},
+            {"productVer": "another"},
+            {"isSub": True},
+            {"parentDevId": "hub"},
+        ):
+            with patch.dict(self.record, change):
+                await self.test.check(lambda: True)
+                self.assertFalse(self.test.summary()["available"])
+                with self.assertRaises(ValueError):
+                    self.test.arm(True)
+        self.assertEqual(self.writes(), [])
+
+    async def test_suppress_stale_or_unowned_calls(self):
+        await self.test.check(lambda: True)
+        for reason in (
+            "superseded",
+            "cancel",
+            "stale",
+            "expired",
+            "permission",
+            "owner",
+            "other",
+            "answered",
+            "unavailable",
+            "closed",
+        ):
+            with self.subTest(reason=reason):
+                self.test.arm(True)
+                self.test.ring("a")
+                self.states = {"answered": [3], "other": [2], "unavailable": []}.get(
+                    reason, [0]
+                )
+                if reason == "superseded":
+                    self.test.ring("b")
+                if reason == "cancel":
+                    self.test.arm(False)
+                if reason == "expired":
+                    self.test.candidate = ("a", 0)
+                self.door.video.closed = reason == "closed"
+                await self.test.pickup(
+                    None if reason == "owner" else self.owner,
+                    "b" if reason == "stale" else "a",
+                    lambda reason=reason: reason != "permission",
+                )
+                self.assertEqual(self.writes(), [])
+
+    async def test_release_during_status_check(self):
+        await self.test.check(lambda: True)
+        self.test.arm(True)
+        self.test.ring("a")
+
+        def stop(data, device):
+            self.test.cancel.set()
+            return "ringing"
+
+        with patch.object(feedback, "call_state", stop):
+            await self.test.pickup(self.owner, "a", lambda: True)
+        self.assertEqual(self.writes(), [])
+
+    async def test_read_status_never_writes(self):
+        await self.test.read_status(lambda: True)
+        self.assertIn("ringing", self.test.status)
+        await self.test.read_status(lambda: True)
+        self.assertIn("answered", self.test.status)
+        await self.test.read_status(lambda: True)
+        self.assertIn("unavailable", self.test.status)
+        self.assertEqual(self.writes(), [])
 
 
 class RecordingTests(unittest.IsolatedAsyncioTestCase):
