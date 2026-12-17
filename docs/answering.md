@@ -53,4 +53,6 @@ For earlier messages, open **Answering service → Private voicemail**, select a
 
 No visitor transcript is saved by this integration. The doorbell stream can still travel through Tuya. Speech providers, device recording and backups have independent retention settings. Only enable recording where permitted. The HA event `tuya_intercom_voicemail` includes the camera entity and Unix timestamp. It carries no recording or transcript.
 
+If speech recognition times out or the service is unavailable on the first question, the assistant asks the visitor to repeat it once. This uses the second turn. Recording still requires an explicit request and a spoken recording notice. If recognition fails again, check the local speech service and its Wyoming connection in Home Assistant.
+
 Check the status on the card after a trial. If the microphone, local pipeline, WebRTC speaker or verified stream fails, fix that stage before relying on automatic answering. To take over, open **Incoming call** or **Live view** and choose **Talk**.

@@ -2262,6 +2262,10 @@ class NativeRelayPlaybackSession:
             except NativeSimpleRtpError:
                 self._count_media_drop("rtp_header")
                 continue
+            # The camera may deliver media without acknowledging the TCP offer.
+            # Keep the listener for late answers and disconnects.
+            if not self._rtp_packets and self._command is not None:
+                self._command.media_started()
             hevc = conversation == _VIDEO_CONVERSATION and rtp.payload_type == _HEVC_RTP_PAYLOAD_TYPE
             unit_type = ((rtp.payload[0] >> 1) & 0x3F if hevc else rtp.payload[0] & 0x1F) if rtp.payload else -1
             boundary = (unit_type != 28 or len(rtp.payload) > 1 and bool(rtp.payload[1] & 0xc0))

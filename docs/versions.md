@@ -128,6 +128,8 @@ Audio Sentinel can use linked Direct audio and pauses for foreground camera sess
 
 The Audio Sentinel controls now warn that monitoring can disable the physical doorbell button. The warning stays visible while monitoring is active. Existing settings are unchanged.
 
+Native sessions stop retrying setup once camera media arrives. The answering service gives visitors one more chance if speech recognition fails on their first turn.
+
 ### Test coverage
 
 | Check | Evidence |
