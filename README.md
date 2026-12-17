@@ -8,7 +8,7 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.6.8](docs/release.md)** adds a warning beside the [Audio Sentinel](docs/intercom-card.md#audio-sentinel) monitoring controls.
+**[Tuya Intercom 0.6.8-beta.1](docs/release.md)** is a prerelease for testing Direct audio and speech recognition. It adds a warning beside the [Audio Sentinel](docs/intercom-card.md#audio-sentinel) monitoring controls.
 
 > **Known issue with Audio Sentinel** — On affected models, the physical doorbell button won’t work while Sentinel is listening. Only enable Sentinel if you don’t need the doorbell to ring.
 

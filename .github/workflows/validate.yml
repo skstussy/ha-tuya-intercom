@@ -54,10 +54,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Publish the tested version
+      - name: Publish the tested prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$GITHUB_REF_NAME" = "$(jq -r .version custom_components/tuya_intercom/manifest.json)"
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
+          [[ "$GITHUB_REF_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
             --title "Tuya Intercom $GITHUB_REF_NAME" --notes-file docs/release.md

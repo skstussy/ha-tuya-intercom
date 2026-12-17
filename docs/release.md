@@ -1,4 +1,6 @@
-# Tuya Intercom 0.6.8
+# Tuya Intercom 0.6.8-beta.1
+
+This prerelease is for testing on a physical doorbell. Back up Home Assistant before installing. [0.6.7](https://github.com/skstussy/ha-tuya-intercom/releases/tag/0.6.7) remains the stable release.
 
 ## Audio Sentinel and the doorbell button
 
@@ -16,3 +18,9 @@ The dashboard now shows this warning beside **Start monitoring** and **Stop moni
 Restart Home Assistant Core and refresh the dashboard on each device. This update keeps your existing monitoring setting.
 
 If you rely on the doorbell button and Sentinel is running, open **Intercom controls → Audio Sentinel**, choose **Stop monitoring** and test the button.
+
+## What to test
+
+1. Leave Sentinel and call diagnostics off. Press the doorbell and leave the call unanswered. Allow 18 seconds after Home Assistant receives the ring, plus connection time.
+2. Ask to leave a message. If prompted to repeat yourself, ask again. Wait for the recording notice before speaking.
+3. Check the notification and play the message from the dashboard banner. Confirm the service returns to **Ready** and check for KCP warnings in the Home Assistant log.
