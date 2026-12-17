@@ -1771,6 +1771,8 @@
           #sdProgress{display:flex;gap:12px;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
           #sdBar{min-width:40px;width:0;flex:1;height:10px;accent-color:var(--primary-color)}
           #clipDelete{color:var(--error-color)}
+          #sentinelWarning{box-sizing:border-box;padding:8px 12px;color:inherit;border-inline-start:4px solid var(--warning-color,#f5a623);
+            background:color-mix(in srgb,var(--warning-color,#f5a623) 12%,transparent)}
           #labels{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));max-height:172px;overflow:auto;width:100%}
           label{display:flex;gap:6px;align-items:center}
           #player label{width:100%;flex-wrap:wrap}
@@ -1948,8 +1950,9 @@
               <section id="monitorSettings" hidden>
                 <p>Monitoring uses the doorbell microphone even with dashboards closed and resumes after HA restarts. It pauses for calls, Live view and SD playback. Linked cameras can use Direct audio. The first start downloads the verified model. Only monitor where permitted.</p>
                 <div id="labels"></div>
+                <p id="sentinelWarning" role="note"><strong>Known issue</strong> — On affected models, the physical doorbell button won’t work while Sentinel is listening. Only enable Sentinel if you don’t need the doorbell to ring.</p>
                 <label>Minimum score <input id="threshold" type="number" value="0.4" step="0.05" min="0.01" max="1"></label>
-                <button id="monitor"></button><button id="apply">Apply</button>
+                <button id="monitor" aria-describedby="sentinelWarning"></button><button id="apply">Apply</button>
               </section>
             </section>
           </details>

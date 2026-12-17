@@ -143,6 +143,8 @@ Administrators can select an English Wyoming pipeline and review messages on thi
 
 ## Audio Sentinel
 
+> **Known issue** — On affected models, the physical doorbell button won’t work while Sentinel is listening. Only enable Sentinel if you don’t need the doorbell to ring. If Home Assistant never receives the ring, it can’t pause Sentinel or start the answering service.
+
 Open **Intercom controls → Audio Sentinel** as an administrator with control of the camera. Select sounds and a minimum score, then choose **Start monitoring**. The default selection includes 30 of 60 sounds. Use **Apply** to save changes while running. Monitoring starts off on upgrade from 0.6.6 or earlier. Starting with 0.6.7, HA remembers the on/off setting, selected sounds and threshold through reloads and restarts.
 
 **Listening** means HA classified at least one audio window. Sentinel tries the matched go2rtc stream, then Direct audio through the paired Tuya Smart session if available, then the Tuya RTSP feed. After Direct audio succeeds it gets first try when monitoring resumes. If all sources fail, check the connection detail and retry status. A live video picture or packet count alone cannot confirm working audio.

@@ -124,6 +124,10 @@ Play, pause and seek directly in the voicemail banner. The card keeps the mailbo
 
 Audio Sentinel can use linked Direct audio and pauses for foreground camera sessions. Its administrator panel shows measured frequency levels, audio checks, session counts and the latest ten detections. The monitor remembers its on/off setting, sound choices and score threshold.
 
+## 0.6.8
+
+The Audio Sentinel controls now warn that monitoring can disable the physical doorbell button. The warning stays visible while monitoring is active. Existing settings are unchanged.
+
 ### Test coverage
 
 | Check | Evidence |

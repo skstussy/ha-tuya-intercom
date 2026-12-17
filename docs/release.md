@@ -1,13 +1,13 @@
-# Tuya Intercom 0.6.7
+# Tuya Intercom 0.6.8
 
-## Audio Sentinel
+## Audio Sentinel and the doorbell button
 
-When go2rtc cannot deliver usable audio, Sentinel can use the same linked Direct audio feed as the intercom. It gives incoming HA rings, Live view, Talk, Jarvis, announcements and SD playback priority. Monitoring resumes automatically once the camera is free.
+> **Known issue** — On affected models, the physical doorbell button won’t work while Sentinel is listening. Only enable Sentinel if you don’t need the doorbell to ring.
 
-Open **Intercom controls → Audio Sentinel** for eight live frequency bands, the latest ten detections, session totals and connection details. The selected sounds, minimum score and monitoring setting survive restarts. Detection history stays in memory.
+The dashboard now shows this warning beside **Start monitoring** and **Stop monitoring**. We observed the issue while using Direct audio. When the device fails to report a button press, Home Assistant can’t alert you or start the answering service.
 
 ## After updating
 
-Restart Home Assistant Core once and refresh the dashboard on each device. Monitoring starts off on upgrade from older versions. **Start monitoring** enables continuous use of the outdoor microphone, including after restarts. **Stop monitoring** releases the stream and clears the session.
+Restart Home Assistant Core and refresh the dashboard on each device. This update keeps your existing monitoring setting.
 
-Check that the audio count advances, then open Live view and check for **Paused**. Close the view and allow up to 16 seconds plus reconnection time. Test a physical ring before relying on monitoring. If the doorbell stops reporting rings during streaming, turn monitoring off. This release also includes inline voicemail playback from 0.6.6.
+If you rely on the doorbell button and Sentinel is running, open **Intercom controls → Audio Sentinel**, choose **Stop monitoring** and test the button.
