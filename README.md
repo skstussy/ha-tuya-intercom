@@ -4,6 +4,10 @@
 
 # Tuya Intercom for Home Assistant
 
+<p align="center">
+  <strong>☕ Tip Me</strong> · <a href="https://ko-fi.com/skstussy43571">Ko-fi</a> · <a href="https://www.paypal.com/donate/?hosted_button_id=G2PU9CH6A53HU">PayPal</a>
+</p>
+
 See who rang on your open Home Assistant dashboards. Keep the existing Tuya camera, listen on demand and use two-way talk when the doorbell has a compatible audio connection.
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
@@ -59,4 +63,8 @@ See the [intercom card and mobile guide](docs/intercom-card.md) for phone alerts
 
 Read the [guides](docs/index.md) or [report an issue](https://github.com/skstussy/ha-tuya-intercom/issues). Include the model, versions and what changed during the press and walk-by tests. Keep device IDs, keys, raw diagnostics, images and stream links private.
 
-Independent community project developed with generative AI assistance. [Ko-fi](https://ko-fi.com/skstussy43571) · [PayPal](https://www.paypal.com/donate/?hosted_button_id=G2PU9CH6A53HU) · [MIT license](LICENSE)
+Independent community project developed with generative AI assistance. [MIT license](LICENSE)
+
+<p align="center">
+  <strong>☕ Tip Me</strong> · <a href="https://ko-fi.com/skstussy43571">Ko-fi</a> · <a href="https://www.paypal.com/donate/?hosted_button_id=G2PU9CH6A53HU">PayPal</a>
+</p>
