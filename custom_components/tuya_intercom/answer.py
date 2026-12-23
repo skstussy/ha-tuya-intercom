@@ -71,7 +71,7 @@ def encode_message(pcm):
 async def recognize(hass, pipe, pcm):
     engine = stt.async_get_speech_to_text_entity(hass, pipe.stt_engine)
     if not engine:
-        raise ValueError
+        raise HomeAssistantError("Speech recognition is unavailable")
     metadata = stt.SpeechMetadata(
         language=pipe.stt_language,
         format=stt.AudioFormats.WAV,
@@ -88,7 +88,7 @@ async def recognize(hass, pipe, pcm):
     async with asyncio.timeout(15):
         result = await engine.async_process_audio_stream(metadata, chunks())
     if result.result != stt.SpeechResultState.SUCCESS:
-        raise ValueError
+        raise HomeAssistantError("Speech recognition failed")
     return result.text or ""
 
 
@@ -455,7 +455,21 @@ class Attendant:
             if not audio:
                 return
             self.status = "Recognizing speech"
-            text = await recognize(self.hass, self.check(), audio)
+            pipe = self.check()
+            try:
+                text = await recognize(self.hass, pipe, audio)
+            except (HomeAssistantError, OSError) as error:
+                # Use the remaining turn for fresh speech. Never infer consent
+                # to record from a timeout or replay a failed transcription.
+                if turn:
+                    self.status = (
+                        "Speech recognition timed out"
+                        if isinstance(error, TimeoutError)
+                        else "Speech recognition unavailable"
+                    )
+                    raise
+                await self.say("I couldn't process that. Please say it again.")
+                continue
             action, response = reply(text, dt_util.now(), self.delivery)
             if action == "record":
                 await self.say(NOTICE)

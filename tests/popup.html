@@ -8,13 +8,23 @@ const root = document.querySelector("home-assistant");
 const dom = root.attachShadow({ mode: "open" });
 const eventData = { camera: "camera.front", sensor: "binary_sensor.ring", ring:"0123456789abcdef12345678" };
 const pickups = [];
-let ring, subscribed, starts = 0, stops = 0, rawMic = 0, route = { allowed: true, stream: null };
+let ring, subscribed, rawMic = 0, directCalls = 0, releases = 0, routeCalls = 0, receive, route = {allowed:true,stream:null};
 const hass = root.hass = {
   panelUrl: "door", panels: { door: { component_name: "lovelace" }, settings: { component_name: "config" } },
   states: { "camera.front": { attributes: { friendly_name: "<front>" }, state: "idle" },
     "binary_sensor.ring": { attributes: {} } },
-  connection: { connected: true, async subscribeMessage(callback, msg) { ring = callback; subscribed = msg; return async () => {}; } },
+  connection: { connected: true, async subscribeMessage(callback, msg) {
+    if (msg.type === "tuya_intercom/listen") {
+      if (!msg.live || !msg.renewable || msg.camera !== eventData.camera) throw Error("direct subscription");
+      directCalls++;
+      receive = callback;
+      callback({state:"listening_session",subscription:7});
+      return async () => { releases++; };
+    }
+    ring = callback; subscribed = msg; return async () => {};
+  } },
   async callWS(msg) {
+    if (msg.type === "tuya_intercom/talk_route") routeCalls++;
     if (msg.action === "pickup") pickups.push(msg.ring);
     if (msg.type === "tuya_intercom/door") return {
       storage: { state: "No card detected", recording: false }, images: [], sounds: ["speech"],
@@ -24,22 +34,9 @@ const hass = root.hass = {
   },
   hassUrl: path => "https://example.invalid" + path
 };
-let supported = true;
-class Player extends HTMLElement {
-  disconnectedCallback() { if (this.on) stops++; }
-  connectedCallback() {
-    this.emit("camera-capabilities-changed", { capabilities: { two_way_audio: supported } });
-    this.emit("stream-type-changed", { type: "web_rtc" });
-    this.emit("camera-stream-status-changed", { type: "web_rtc", hasAudio: true });
-  }
-  emit(name, detail) { this.dispatchEvent(new CustomEvent(name, {detail})); }
-  async toggleMicrophone() {
-    if (this.on) stops++; else starts++;
-    this.on = !this.on;
-    this.emit("microphone-changed", {state: this.on ? "on" : "off"});
-  }
-}
-customElements.define("ha-camera-stream", Player);
+customElements.define("ha-camera-stream", class extends HTMLElement {
+  constructor() { super(); routeCalls++; }
+});
 let permission;
 Object.defineProperty(navigator, "mediaDevices", {value: {
   getUserMedia() { rawMic++; return new Promise((resolve,reject) => {
@@ -73,7 +70,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   dashboard.id = "view";
   dom.append(dashboard);
   ring(eventData);
-  check(!view() && banner().querySelector("b").textContent === "Incoming call" && !starts && !rawMic, "ring is only a banner");
+  check(!view() && banner().querySelector("b").textContent === "Incoming call" && !rawMic, "ring is only a banner");
   check(dashboard.contains(banner().host), "dashboard without card receives an in-flow call");
   ring({...eventData, ring:"older", picked_up:true});
   check(banner(), "older pickup ignored");
@@ -94,31 +91,40 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(v.caption.textContent.includes("Dog bark87%") && !v.caption.hidden, "live caption inside the call");
   ring({camera:"camera.front", detection:null});
   check(v.caption.hidden, "stop monitoring clears label");
-  check(!v.shadowRoot.querySelector("dialog") && !v.player.muted && !starts && !rawMic && !v.call, "incoming opens inline with sound and no microphone");
+  check(!v.muted && !rawMic && !v.call && directCalls===1, "incoming call uses direct without microphone");
   check(v.heading.textContent === "<front>" && !v.heading.children.length, "safe title");
   ring(eventData);
-  check(view() === v && !banner() && !v.player.muted, "repeat press preserves open view");
-  v.listen.click();
-  check(v.player.muted, "explicit mute");
-  v.listen.click();
-  check(!v.player.muted && !starts && v.listen.getAttribute("aria-pressed") === "true" && v.talk.dataset.mic === "off", "listen without microphone");
-  v.talk.click();
-  check(!pickups.length, "listen and pending mic do not answer");
-  check(v.talk.dataset.mic === "pending" && v.talkLabel.textContent === "Cancel", "pending permission is not an active mic");
+  check(view() === v && !banner() && directCalls===1, "repeat press preserves open view");
+  receive({state:"failed",stage:"busy"});
   await settle();
-  check(starts === 1 && v.talk.dataset.mic === "on", "explicit native talk");
-  check(pickups.length === 1 && pickups[0] === eventData.ring, "pickup after mic on");
-  check(v.status.textContent.startsWith("In call") && v.close.textContent.trim() === "End call", "live call status and hang up");
+  check(!v.retry.hidden && !v.player && v.talk.disabled && !v.directLive && !routeCalls, "no fallback after failure");
+  v.retry.click();
+  await settle();
+  check(directCalls===2 && releases===1 && !routeCalls && !pickups.length, "retry uses direct only");
   v.close.click();
-  check(!view() && stops === 1 && !dashboard.children.length, "closing releases native microphone and dashboard row");
+  check(!view() && releases===2 && !dashboard.children.length, "closing releases direct and dashboard row");
   const card = document.createElement("tuya-intercom-card");
   card.setConfig({entity: "camera.front"});
   card.hass = hass;
   dom.append(card);
-  supported = false;
+  card.style.setProperty("--primary-color","rgb(61, 42, 150)");
+  card.style.setProperty("--primary-text-color","rgb(1, 2, 3)");
+  card.style.setProperty("--card-background-color","rgb(246, 247, 248)");
   await settle();
   check(card.shadowRoot.getElementById("storage").textContent.includes("No card detected"), "storage report");
   const field = card.$;
+  const appearance = field("appearance");
+  const choose = value => { appearance.value=value; appearance.dispatchEvent(new Event("change")); };
+  const bg = el => getComputedStyle(el).backgroundColor;
+  check(appearance.value === "ha" && bg(field("live"))==="rgb(61, 42, 150)", "use HA theme by default");
+  card.style.setProperty("--primary-color","rgb(87, 12, 56)");
+  check(bg(field("live"))==="rgb(87, 12, 56)", "respond to HA theme changes");
+  choose("classic");
+  check(bg(field("live"))==="rgb(100, 225, 245)", "classic theme");
+  const copy=document.createElement("tuya-intercom-card");
+  copy.setConfig({entity:"camera.front"});
+  check(copy.$("appearance").value==="classic","remember selection per camera");
+  choose("ha");
   const menu = field("controls"), toggle = menu.querySelector("summary");
   check(!menu.open && menu.querySelectorAll(":scope > details").length===8 &&
     !menu.contains(field("inline")) && !menu.contains(field("live")) &&
@@ -168,12 +174,19 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(field("motion_sensitivity").disabled && field("motion_sensitivity").selectedOptions[0].text === "Low", "read-only sensitivity");
   fixture.storage = {state:"Ready",total_kb:100,used_kb:20,free_kb:80};
   await card.fetch();
+  const monitorButton=field("monitor"), warning=field("sentinelWarning");
+  menu.open=true;
+  monitorButton.closest("details").open=true;
+  check(warning.getClientRects().length && warning.textContent.includes("doorbell button") &&
+    monitorButton.getAttribute("aria-describedby")===warning.id, "warn about the doorbell button before enabling Sentinel");
   fixture.monitoring=true;
   fixture.sentinel="Listening · Direct audio";
   fixture.analysis={windows:22,last_frame:Date.now()/1000,counts:{knock:3,dog_bark:1},
     history:[{time:Date.now()/1000,confidence:.88,sound:"dog_bark"}]};
   await card.fetch();
   const firstBand=field("soundMeter").firstElementChild;
+  check(warning.getClientRects().length, "keep the doorbell warning visible while listening");
+  toggle.click();
   ring({camera:"camera.front",levels:[85,22,0,0,0,0,0,0]});
   check(subscribed.levels && firstBand.style.transform==="scaleY(0.85)" &&
     field("soundCount").textContent==="4 detections" && field("soundHistory").textContent.includes("dog bark88%"),
@@ -190,13 +203,6 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(field("soundStats").hidden && !field("soundHistory").children.length, "stop clears session totals");
   check(!field("record_switch").disabled && field("usage").value === 0.2, "SD controls enabled");
   const beforeMedia = hass.callWS;
-  hass.callWS = async msg=>msg.action==="bridge_status"?{state:"closed",viewers:0}:beforeMedia(msg);
-  card.afterClose(true);
-  await new Promise(resolve=>setTimeout(resolve,850));
-  check(field("bridgeNote").textContent.includes("stream closed") && field("bridgeNote").textContent.includes("call status unknown"),"bridge closure does not imply a doorbell hangup");
-  card.clearBridge();
-  check(!field("bridgeNote").textContent,"discard stale session status");
-  hass.callWS = beforeMedia;
   fixture.clips = [{id:"1797451000-0123456789abcdef",size:3}];
   fixture.sd_linked = true;
   fixture.call_check = {active:false,state:"Off",events:[]};
@@ -434,14 +440,18 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(field("phoneAlerts").hidden && field("phoneTarget").options.length===1,"remove phone options when restricted");
   hass.callWS = originalWS;
   const report = card.shadowRoot.getElementById("ringResult");
-  check(report.textContent.includes("Last ring on this screen") && report.textContent.includes("Live"), "physical ring result");
+  check(report.textContent.includes("Last ring on this screen") && report.textContent.includes("direct"), "physical ring result");
   const previous = report.textContent;
   card.shadowRoot.getElementById("test").click();
   await settle();
   check(!view() && !rawMic && banner().querySelector("b").textContent.includes("Test"), "test only signals a call");
   answer();
   await settle();
-  check(field("inline").contains(view()) && !view().player.muted && !rawMic, "card opens in place with sound only");
+  check(field("inline").contains(view()) && !view().muted && !rawMic, "card opens in place with sound only");
+  check(bg(view().shadowRoot.querySelector(".viewer"))==="rgb(246, 247, 248)", "inherit theme in live view");
+  choose("classic");
+  check(bg(view().shadowRoot.querySelector(".viewer"))==="rgb(16, 29, 41)", "switch during call");
+  choose("ha");
   const activePlayer = view();
   toggle.click();
   await settle();
@@ -453,8 +463,8 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(report.textContent === previous, "local test cannot simulate a real press in history");
   card.shadowRoot.getElementById("live").click();
   await settle();
-  check(field("inline").contains(view()) && view().player.muted && view().talk.disabled, "manual view and no talk path");
-  check(view().status.textContent.startsWith("Connected"), "visible connected state");
+  check(field("inline").contains(view()) && view().muted && view().talk.disabled && !routeCalls, "manual direct view");
+  check(view().status.textContent.includes("directly"), "visible direct status");
   view().expires = Date.now() + 14000;
   view().tick();
   check(!view().idleWarning.hidden && view().remaining.textContent.includes("14s"), "idle warning");
@@ -475,38 +485,10 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(field("inline").contains(banner().host) && !view(), "card receives real call");
   banner().querySelector(".dismiss").click();
   check(!view() && !banner() && !rawMic, "dismiss without opening or pickup");
-  openCall();
-  await settle();
-  check(!rawMic && !view().talk.disabled, "discovery never starts the mic");
-  view().talk.click();
-  await settle();
-  check(rawMic === 1, "user activated bridge");
-  view().close.click();
-  let released = false;
-  permission({getTracks: () => [{stop: () => released = true}]});
-  await settle();
-  check(released && !view(), "late microphone permission cleanup");
-  openCall();
-  await settle();
   route.stream = "reassigned";
-  view().talk.click();
-  await settle();
-  check(rawMic === 1 && !view().call, "reject changed destination before capture");
-  check(view().note.textContent.includes("Cannot verify"), "report a changed route");
-  view().close.click();
+  const requests = rawMic;
   const video = document.createElement("canvas").captureStream(1).getVideoTracks()[0];
-  let meterClosed = false, meterFrame, meterSamples = 0;
-  const realFrame = window.requestAnimationFrame;
   const realAudio = window.AudioContext;
-  window.AudioContext = class {
-    state = "running";
-    async resume() {}
-    async close() { meterClosed = true; }
-    createMediaStreamSource() { return {connect(){},disconnect(){}}; }
-    createAnalyser() { return {frequencyBinCount:512,getByteFrequencyData(data) { meterSamples++; data[8]=153; }}; }
-    sampleRate = 48000;
-  };
-  window.requestAnimationFrame = draw => { meterFrame = draw; return 1; };
   let signaled = false;
   window.WebSocket = class {
     constructor(url) {
@@ -546,171 +528,6 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
     async setRemoteDescription() { this.connectionState = "connected"; this.onconnectionstatechange(); }
     close() { peers.delete(this); }
   };
-  openCall();
-  await settle();
-  view().talk.click();
-  await settle();
-  const mic = video.clone();
-  mic.enabled = false;
-  // A synthetic track and analyser exercise the meter without hardware.
-  const release = mic.stop.bind(mic);
-  mic.stop = () => { mic.enabled = false; release(); };
-  permission({getTracks:()=>[mic], getAudioTracks:()=>[mic]});
-  await settle();
-  check(signaled && mic.enabled && view().remote, "simulated WebRTC session");
-  check(!view().player && peers.size === 1, "Talk replaces the preview");
-  const call = view().call;
-  let sentPackets = 6, inputEnergy = 0.012;
-  call.peer.getStats = async () => [
-    {type:"outbound-rtp",kind:"audio",packetsSent:sentPackets},
-    {type:"media-source",kind:"audio",totalAudioEnergy:inputEnergy}
-  ];
-  await view().checkTalk();
-  check(view().note.textContent === "Sending microphone sound", "distinguish active microphone input");
-  view().pauseMic.click();
-  check(!mic.enabled && peers.size===1 && view().call.live,"mute mic keeps the call");
-  view().pauseMic.click();
-  check(mic.enabled && peers.size===1,"resume mic without reconnecting");
-  call.lastInput = Date.now() - 7000;
-  sentPackets++;
-  await view().checkTalk();
-  check(view().note.textContent.includes("No microphone sound"), "silent input despite packets");
-  call.lastSent = Date.now() - 7000;
-  await view().checkTalk();
-  check(view().note.textContent.includes("No outgoing audio"), "stalled outgoing packets");
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    meterFrame(100);
-    check(!view().meter.hidden && meterSamples === 1 && view().meter.children[2].style.getPropertyValue("--level") === "0.6" &&
-      view().meter.children[6].style.getPropertyValue("--level") === "0", "outgoing bands follow the measured spectrum");
-  }
-  view().talk.click();
-  if (meterFrame) {
-    meterFrame(200);
-    check(meterClosed && view().meter.hidden && meterSamples === 1, "meter released with Talk");
-  }
-  window.AudioContext = realAudio;
-  window.requestAnimationFrame = realFrame;
-  check(!mic.enabled && !view().remote && !view().player.muted, "stop talking keeps visitor audible");
-  view().close.click();
-  signaled = false;
-  const requests = rawMic;
-  openCall();
-  await settle();
-  view().player.emit("camera-stream-status-changed", {disconnected:true});
-  await settle();
-  check(signaled && view().player.tagName === "VIDEO" && !view().player.muted, "failed native stream keeps sound preference");
-  check(view().incomingAudio.textContent.includes("No incoming audio"), "missing audio indication");
-  const testPeer = {async getStats(){return [{kind:"audio", type:"inbound-rtp",packetsReceived:12,totalAudioEnergy:0.01}]}};
-  view().audioPeer = testPeer;
-  view().noTrack = false;
-  view().player.play = async () => {}; // The simulated receiver has no video frames.
-  view().listen.disabled = false;
-  await view().checkAudio();
-  check(view().incomingAudio.textContent.includes("Receiving sound"), "receiver reports audio energy");
-  view().lastPacket = Date.now()-7000;
-  await view().checkAudio();
-  check(view().incomingAudio.textContent.includes("No audio packets"), "stalled receiver warning");
-  check(rawMic === requests && !view().call, "playback fallback never opens the microphone");
-  check(!view().tuyaAudio.hidden, "manual audio recovery offered");
-  const regular = hass.connection.subscribeMessage;
-  let onAudio, sentToSpeaker, stopped = 0, unsubscribed = 0, targetGain;
-  hass.connection.subscribeMessage = async (callback, message) => {
-    check(message.type === "tuya_intercom/listen" && message.camera === "camera.front", "audio restricted to linked camera");
-    onAudio = callback;
-    return async () => { unsubscribed++; };
-  };
-  await view().outputContext?.close();
-  view().outputContext = {
-    state:"running", currentTime:10, async resume(){}, async close(){},
-    createGain(){return {connect(){},disconnect(){},gain:{setTargetAtTime(value){targetGain=value;}}};},
-    createBuffer(c,n,hz) {
-      const samples = new Float32Array(n);
-      return {getChannelData:()=>samples,duration:n/hz};
-    },
-    createBufferSource() {
-      return {connect(){},disconnect(){},stop(){stopped++;},start(){sentToSpeaker=this.buffer.getChannelData(0)[0];}};
-    }
-  };
-  await view().tryAudio();
-  onAudio({source:"flv",state:"unavailable"});
-  onAudio({source:"rtsp",pcm:"AEA="});
-  check(view().player.muted && sentToSpeaker === 0.5 && rawMic === requests && !view().call, "signed PCM playback, no Talk or double audio");
-  const volume = amount => { view().volume.value=amount; view().volume.dispatchEvent(new Event("input")); };
-  volume(36);
-  check(targetGain===.36 && !view().outside.hidden && view().percent.textContent==="36%" &&
-    requests===rawMic, "cloud audio uses independent local volume");
-  view().listen.click();
-  check(stopped === 1 && unsubscribed === 1 && !view().alternate, "mute cancels audio immediately");
-  onAudio({source:"rtsp",pcm:"AAA="});
-  check(sentToSpeaker === 0.5, "stale audio discarded");
-  view().hasDirect=true;
-  let direct, attempts=0;
-  hass.connection.subscribeMessage=async (callback, message)=>{
-    attempts++;
-    onAudio=callback;
-    direct=message.direct;
-    return async()=>{};
-  };
-  view().lastPacket=Date.now()-7000;
-  await view().checkAudio();
-  check(!attempts && !view().alternate,"muted view never requests direct audio");
-  view().listen.click();
-  view().lastSound=Date.now()-9000;
-  testPeer.getStats = async()=>[{kind:"audio",type:"inbound-rtp",packetsReceived:44,totalAudioEnergy:0}];
-  await view().checkAudio();
-  check(!attempts && !view().alternate,"quiet audio with active packets stays on WebRTC");
-  view().lastPacket=Date.now()-7000;
-  await view().checkAudio();
-  await view().checkAudio();
-  check(attempts===1 && direct && !view().directAudio.hidden && view().tuyaAudio.hidden && view().player.muted,
-    "one automatic direct request on stalled audio");
-  onAudio({source:"direct",pcm:"AEA="});
-  check(view().incomingAudio.textContent.includes("Direct audio · Receiving sound") && requests===rawMic &&
-    !view().call, "receive direct sound without Talk");
-  check(targetGain===.36 && view().alternate.gain.gain.value===.36, "direct playback keeps listening volume");
-  onAudio({source:"direct",state:"connecting",stage:"reconnecting",reason:"stalled"});
-  check(view().incomingAudio.textContent.includes("timed out · Reconnecting") && attempts===1, "stalled return path keeps one subscription");
-  onAudio({source:"direct",pcm:"AEA="});
-  check(view().incomingAudio.textContent.includes("Receiving sound") && view().alternate.gain.gain.value===.36, "recovered audio keeps volume");
-  const originalAudioWS = hass.callWS, renewals = [];
-  hass.callWS = async msg => {
-    if (msg.action!=="keep_audio") return originalAudioWS(msg);
-    renewals.push(msg.subscription);
-    return true;
-  };
-  onAudio({state:"listening_session",subscription:37});
-  const originalFeed = view().alternate;
-  view().expires = Date.now()+14000;
-  view().tick();
-  check(!view().idleWarning.hidden && renewals.length===0, "no automatic renewal");
-  view().keep.click();
-  await new Promise(resolve=>setTimeout(resolve,150));
-  check(renewals.join()==="37" && view().expires>Date.now()+110000 && view().alternate===originalFeed &&
-    attempts===1 && view().audioNotice.hidden, "Keep open renews the same Direct audio feed");
-  hass.callWS = originalAudioWS;
-  volume(0);
-  check(targetGain===0 && !view().call, "direct volume goes to zero without turning on mic");
-  volume(100);
-  onAudio({source:"direct",state:"ended"});
-  check(view().incomingAudio.textContent.includes("expired"),"expiry is distinct from failure");
-  view().lastPacket=Date.now()-7000;
-  await view().checkAudio();
-  check(attempts===1 && !view().alternate, "direct timeout never loops");
-  await view().tryAudio(true);
-  view().directAudio.click();
-  check(!view().alternate && view().muted,"release direct audio on stop");
-  view().noTrack=true;
-  view().listen.click();
-  await view().checkAudio();
-  check(attempts===3 && view().alternate?.direct, "missing track allows a new explicit listen");
-  view().listen.click();
-  hass.connection.subscribeMessage = async (callback,message) => {onAudio=callback;return async()=>{unsubscribed++}};
-  await view().tryAudio();
-  const preview = view().preview;
-  view().close.click();
-  check(unsubscribed === 2, "End call releases alternate source");
-  hass.connection.subscribeMessage = regular;
-  check(preview.signal.aborted, "preview peer closes on dismissal");
   let synthetic = video.clone();
   let sent = false;
   let localOutput, silent = false, voiceSample;
@@ -763,91 +580,6 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   check(card.cast && chimeRequest?.chime && !chimeRequest.pipeline && !chimeRequest.message && rawMic === requests, "WebRTC chime is independent of microphone and TTS");
   field("castChime").click();
   check(!peers.size && video.readyState === "live", "all peers closed independently");
-  hass.callWS = originalWS;
-  openCall();
-  await settle();
-  view().player.emit("camera-stream-status-changed", {disconnected:true});
-  await settle();
-  const prior = view().preview;
-  check(peers.size === 1 && prior.peer && prior.sender && !prior.sender.track, "one peer with empty sender");
-  const mediaActions = [];
-  hass.callWS = async msg=>{
-    mediaActions.push(msg.action);
-    if(msg.action==="record") return {token:"ticket"};
-    if(msg.action==="record_status") return {status:"Recording",busy:true};
-    if(msg.action==="record_stop") return {status:"Saved",busy:false};
-    return originalWS(msg);
-  };
-  view().updateStatus();
-  await view().recordClip();
-  await settle();
-  check(view().rec.getAttribute("aria-pressed")==="true" && mediaActions.includes("record") && !view().call,"manual camera record without Talk");
-  await view().stopRecording();
-  check(mediaActions.includes("record_stop") && view().rec.textContent==="Saved","save and stop recording");
-  hass.callWS=originalWS;
-  view().talk.click();
-  await settle();
-  const initialPickups = pickups.length;
-  const originalVideo = view().player;
-  check(!prior.signal.aborted && !prior.sender.track && peers.size === 1, "keep preview during permission");
-  permission.deny();
-  await settle();
-  check(!view().call && view().player===originalVideo && !prior.sender.track &&
-    pickups.length===initialPickups, "denied microphone preserves preview without pickup");
-  view().talk.click();
-  await settle();
-  const input = video.clone();
-  permission({getTracks:()=>[input],getAudioTracks:()=>[input]});
-  await settle();
-  check(view().call.live && peers.size === 1 && view().call.peer===prior.peer &&
-    view().player===originalVideo && prior.sender.track===input && pickups.length===initialPickups+1,
-    "Talk reuses video and only picks up after attaching");
-  Object.defineProperty(document, "hidden", {configurable:true, value:true});
-  document.dispatchEvent(new Event("visibilitychange"));
-  await settle();
-  check(!view() && input.readyState === "ended" && !peers.size, "background releases mic, video and Talk without restarting a preview");
-  delete document.hidden;
-  document.dispatchEvent(new Event("visibilitychange"));
-  check(!view() && !peers.size, "foreground never resumes old sessions");
-  openCall();
-  await settle();
-  view().player.emit("camera-stream-status-changed", {disconnected:true});
-  await settle();
-  window.dispatchEvent(new Event("pagehide"));
-  check(!view() && !peers.size, "pagehide releases preview");
-  for (const mode of ["offer", "inactive", "attach", "disconnect", "cancel"]) {
-    rejectOffer = mode === "offer";
-    reserve = mode !== "inactive";
-    rejectAttach = mode === "attach";
-    const before = rawMic, answered = pickups.length;
-    openCall();
-    await settle();
-    view().player.emit("camera-stream-status-changed", {disconnected:true});
-    await settle();
-    const preview = view().preview;
-    check(preview?.peer && peers.size===1 && rawMic===before && !!preview.sender===(reserve && !rejectOffer),
-      "safe preview for " + mode);
-    view().talk.click();
-    await settle();
-    if (mode==="cancel") view().talk.click();
-    const track = video.clone();
-    permission({getTracks:()=>[track],getAudioTracks:()=>[track]});
-    await settle();
-    if (mode==="cancel") {
-      check(!view().call && !preview.sender.track && pickups.length===answered &&
-        track.readyState==="ended" && peers.has(preview.peer), "cancel pending mic and keep preview");
-    } else if (mode==="disconnect") {
-      check(view().call.live && view().call.peer===preview.peer,"attached before disconnect");
-      preview.peer.connectionState="failed";
-      preview.peer.onconnectionstatechange();
-      check(!view().call && track.readyState==="ended" && !peers.size,"lost peer releases mic");
-    } else {
-      check(preview.signal.aborted && peers.size===1 && view().call.live && view().remote &&
-        rawMic===before+1, "single microphone handoff after rejected " + mode);
-    }
-    view().close.click();
-    check(track.readyState==="ended" && !peers.size, "release after " + mode);
-  }
   fixture.incoming = {sensor:eventData.sensor,ring:"fresh-after-notification",remaining:12};
   hass.callWS = async ()=>fixture;
   await card.fetch();
@@ -859,5 +591,5 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5));
   hass.callWS = originalWS;
   video.stop();
   result.textContent = "PASS";
-})().catch(error => result.textContent = String(error));
+})().catch(error => result.textContent = String(error.stack || error));
 </script>

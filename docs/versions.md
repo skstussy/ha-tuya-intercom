@@ -124,6 +124,16 @@ Play, pause and seek directly in the voicemail banner. The card keeps the mailbo
 
 Audio Sentinel can use linked Direct audio and pauses for foreground camera sessions. Its administrator panel shows measured frequency levels, audio checks, session counts and the latest ten detections. The monitor remembers its on/off setting, sound choices and score threshold.
 
+## 0.6.8
+
+The Audio Sentinel controls now warn that monitoring can disable the physical doorbell button. The warning stays visible while monitoring is active. Existing settings are unchanged.
+
+Native sessions stop retrying setup once camera media arrives. The answering service gives visitors one more chance if speech recognition fails on their first turn.
+
+## 0.7.1
+
+Direct live is the only intercom video path. The 0.7.0 preview displayed muted live video on one 83225EPC. Test two-way speech on your own doorbell. Theme selection now follows HA by default, with Classic available per camera in each browser.
+
 ### Test coverage
 
 | Check | Evidence |
@@ -133,7 +143,7 @@ Audio Sentinel can use linked Direct audio and pauses for foreground camera sess
 | Device capabilities | One 83225EPC diagnostic confirmed the built-in camera and picture event. |
 | Button press versus motion | One 83225EPC running 0.2.0 pulsed for five seconds on press and stayed off on a walk-by. |
 | Dashboard and permissions | Automated tests use simulated cameras and users. |
-| Talk and hang-up | A local Chrome loopback in `tests/talk-loopback.html` checks simultaneous 440 Hz outgoing PCMU and 880 Hz incoming audio, mic mute, resume, two Talk sessions on one video connection and connection release. It also tests the volume slider, independent frequency bands and a simulated switch to 1250 Hz direct audio while speaking. It checks that announcements stay disabled during Talk, that Reconnect Talk replaces the old connection, and that voice tests work after closing Live view. It uses no physical doorbell. |
+| Talk and hang-up | Local browser peers test simultaneous 440 Hz outgoing and 880 Hz incoming audio, volume, mic mute, resume, hang-up, reconnect and separate speaker playback. |
 | Live video and two-way audio | A physical press opened live WebRTC video on 0.3.2. On 0.4.0 a visitor heard phone Talk. A user confirmed outdoor sound through manual Direct audio on an 83225EPC. A user confirmed two-way audio without a video reset on 0.5.9. Both manual voice tests were audible with Live view closed on 0.6.1. Talk was intermittently inaudible on 0.6.2. Reconnect Talk and automatic answering need verification on a physical doorbell. |
 
 Check [GitHub Releases](https://github.com/skstussy/ha-tuya-intercom/releases) before upgrading. A version number in a manifest does not establish that a release has been published.

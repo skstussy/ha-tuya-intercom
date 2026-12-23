@@ -27,6 +27,7 @@ jobs:
         run: |
           python -m pip install 'aiomqtt>=2,<3' 'av>=14' 'tinytuya==1.21.2' aiohttp cryptography pillow
           PYTHONPATH=custom_components/tuya_intercom python -c "from sd_native.lib.native_setup import build_recordings_backend; from sd_native.lib.native_auth import NativeQrAuthorization"
+          PYTHONPATH=custom_components/tuya_intercom python tests/native_signaling.py
       - name: Test backend voice and return audio on one WebRTC connection
         run: |
           python -m pip install 'aiortc>=1.14.0,<2'

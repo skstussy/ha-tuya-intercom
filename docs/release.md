@@ -1,13 +1,11 @@
-# Tuya Intercom 0.6.7
+# Tuya Intercom 0.7.1
 
-## Audio Sentinel
+Live view, incoming calls and retries now go directly through your linked Tuya app session. Listen and Talk share that connection. The HA video switch and automatic go2rtc fallback have been removed from live calls.
 
-When go2rtc cannot deliver usable audio, Sentinel can use the same linked Direct audio feed as the intercom. It gives incoming HA rings, Live view, Talk, Jarvis, announcements and SD playback priority. Monitoring resumes automatically once the camera is free.
+**Before upgrading**, check that you have a linked Tuya app session, an administrator dashboard over HTTPS and an H.264 WebRTC doorbell. Cameras that relied on the previous video routes may lose live viewing. Existing saved clips remain available. Direct live does not create new manual recordings. Optional announcements and automatic answering still require a compatible bridge.
 
-Open **Intercom controls → Audio Sentinel** for eight live frequency bands, the latest ten detections, session totals and connection details. The selected sounds, minimum score and monitoring setting survive restarts. Detection history stays in memory.
+The card follows your Home Assistant theme. Select **Intercom controls → Theme → Classic** for the original blue design. The selection applies to this camera in this browser.
 
-## After updating
+Restart Home Assistant Core after updating and refresh each dashboard. Open **Live view** and check for **Connected · Direct**. Verify listening, speech and a second physical ring. On some models Audio Sentinel can prevent button presses while monitoring.
 
-Restart Home Assistant Core once and refresh the dashboard on each device. Monitoring starts off on upgrade from older versions. **Start monitoring** enables continuous use of the outdoor microphone, including after restarts. **Stop monitoring** releases the stream and clears the session.
-
-Check that the audio count advances, then open Live view and check for **Paused**. Close the view and allow up to 16 seconds plus reconnection time. Test a physical ring before relying on monitoring. If the doorbell stops reporting rings during streaming, turn monitoring off. This release also includes inline voicemail playback from 0.6.6.
+[Setup and troubleshooting](https://github.com/skstussy/ha-tuya-intercom/blob/0.7.1/docs/live-view.md)

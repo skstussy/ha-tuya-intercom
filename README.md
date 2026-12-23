@@ -12,7 +12,11 @@ See who rang on your open Home Assistant dashboards. Keep the existing Tuya came
 
 [Installation](docs/installation.md) · [Device support](docs/devices.md) · [Dashboard and alerts](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) · [Releases](https://github.com/skstussy/ha-tuya-intercom/releases)
 
-**[Tuya Intercom 0.6.7](docs/release.md)** adds Direct audio fallback, an eight-band meter and recent detections to [Audio Sentinel](docs/intercom-card.md#audio-sentinel). Monitoring pauses for calls, Live view and SD access. You can also play, pause and seek in the voicemail banner. Home Assistant starts connecting the answering service after 18 seconds without pickup. Choose **Talk** to answer yourself. Administrators can play saved voicemail directly from the card or enable [voicemail-only phone alerts](docs/intercom-card.md#phone-alerts). Close Live view to test announcements. Set **Voice volume** under [Answering service](docs/answering.md#test-from-indoors) and use **Preview here** to check the voice on your device. The default is 65%. On a linked administrator dashboard, **Listen** can switch to [Direct audio](docs/live-view.md#direct-audio) automatically if WebRTC delivers no audio packets. Expand **Intercom controls** for recordings, settings and [optional phone alerts](docs/intercom-card.md#phone-alerts). Tuya Smart alerts remain separate. [Check native pickup support](docs/intercom-card.md#call-diagnostics). Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md).
+**[Tuya Intercom 0.7.1](docs/release.md)** uses [Direct live](docs/live-view.md) for all live calls. Link your Tuya app once, then tap **Live view** to connect. The card follows your HA theme. Choose **Intercom controls → Theme → Classic** for the original blue design.
+
+> **Known issue with Audio Sentinel** — On affected models, the physical doorbell button won’t work while Sentinel is listening. Only enable Sentinel if you don’t need the doorbell to ring.
+
+You can play, pause and seek in the voicemail banner. Home Assistant starts connecting the answering service after 18 seconds without pickup. Choose **Talk** to answer yourself. Administrators can play saved voicemail directly from the card or enable [voicemail-only phone alerts](docs/intercom-card.md#phone-alerts). Close Live view to test announcements. Set **Voice volume** under [Answering service](docs/answering.md#test-from-indoors) and use **Preview here** to check the voice on your device. The default is 65%. Expand **Intercom controls** for recordings, settings and [optional phone alerts](docs/intercom-card.md#phone-alerts). Tuya Smart alerts remain separate. [Check native pickup support](docs/intercom-card.md#call-diagnostics). Only **Talk** requests your microphone and takes over from the optional [answering service](docs/answering.md).
 
 ## Connect your existing doorbell
 
@@ -34,15 +38,15 @@ You can run this check with Home Assistant’s [built-in Tuya integration](https
 
 | Feature | What to check |
 | --- | --- |
-| Live video | Open the camera in Home Assistant and confirm it plays. The *Idle* state alone tells you little about playback. |
+| Live video | A linked Tuya app session, an administrator dashboard over HTTPS and a compatible H.264 WebRTC camera are required. |
 | Doorbell activity | Check the **Doorbell picture** timestamp. Motion and message events can mean different things on different models. |
 | Ring sensor | Choose a pulse of 1–60 seconds. A second picture restarts the timer. Generic motion events are ignored. |
-| Recordings | Save up to ten manual clips in HA. Browse compatible SD cards by day with a separate QR authorization inside Tuya Intercom. |
+| Recordings | Play existing HA clips and browse compatible SD cards via the linked app session. Direct live has no manual recording control. |
 | Motion gallery | Read Tuya’s storage status and optionally keep the latest 20 motion snapshots in HA. |
 | Doorbell speaker | Send local clips or TTS announcements through a compatible go2rtc audio return channel. |
 | Audio Sentinel | Opt in to local recognition of up to 60 sounds. Use `tuya_intercom_sound` events in automations. |
 | Answer and hang up | Optional cloud mode shows buttons only for recognized Boolean commands. The 83225EPC we inspected exposed neither command. |
-| Two-way audio | Experimental. Use native Home Assistant WebRTC talk or a matching Tuya stream in go2rtc via WebRTC Camera. Stream discovery uses the device ID. |
+| Two-way audio | Direct live uses the negotiated speaker channel for Talk. Verify speech at the door. |
 
 [See the 83225EPC findings](docs/devices.md) and learn how to report another model without sharing camera data.
 

@@ -40,7 +40,7 @@ Check the phone’s media volume and audio output. Tap **Listen** if the player 
 
 ## Live view works but Ring and SD status are unavailable
 
-The [go2rtc video connection](live-view.md#tuya-smart-and-go2rtc) can work independently of the built-in Tuya integration. Check **Settings → Devices & services → Tuya**. If the entry failed to load and logs show `1108 uri path invalid`, wait a few minutes and use **Reload** on the affected Tuya entry. A single failed request can interrupt setup for all devices on that account. See [Home Assistant issue 198583](https://github.com/home-assistant/core/issues/198583).
+The [Direct live session](live-view.md) uses a separate Tuya app authorization. Ring and status updates also depend on the original Tuya integration. Check **Settings → Devices & services → Tuya**. If the entry failed to load and logs show `1108 uri path invalid`, wait a few minutes and use **Reload** on the affected Tuya entry. A single failed request can interrupt setup for all devices on that account. See [Home Assistant issue 198583](https://github.com/home-assistant/core/issues/198583).
 
 After the hub recovers, confirm SD status and test a new physical press. The linked picture event and the Tuya Smart stream do not require an IoT Core developer subscription. Project subscription errors in API Explorer apply to the separate developer API.
 

@@ -417,8 +417,36 @@ async def check_attendant(hass):
         speaker.load.assert_awaited_with(media_player.TEST_SOUND)
         speaker.async_play_media.assert_not_awaited()
         assert not service.messages
-        tts_id.reset_mock()
+        # A transient recognition failure may use the remaining visitor turn.
+        # It must never turn question audio into a voicemail or mask pickup.
         service.target = speaker.resolve.return_value
+        for failure in (TimeoutError, ConnectionError, answer.HomeAssistantError):
+            with (
+                patch.object(answer, "recognize", side_effect=[failure(), "Goodbye"]) as recognize,
+                patch.object(service, "collect", side_effect=[b"first", b"fresh"]) as collect,
+                patch.object(service, "say") as say,
+            ):
+                await service.conversation()
+                assert recognize.await_args.args[-1] == b"fresh"
+                assert collect.await_count == 2 and all(not c.kwargs for c in collect.await_args_list)
+                assert say.await_count == 3 and "again" in say.await_args_list[1].args[0]
+        for error in (TimeoutError, asyncio.CancelledError):
+            with (
+                patch.object(answer, "recognize", side_effect=error()),
+                patch.object(service, "collect", return_value=b"first") as collect,
+                patch.object(service, "say") as say,
+            ):
+                try:
+                    await service.conversation()
+                except error:
+                    pass
+                else:
+                    raise AssertionError("Recognition failure or pickup was swallowed")
+                expected = 2 if error is TimeoutError else 1
+                assert collect.await_count == say.await_count == expected
+        assert not service.messages
+        linked.phone.voicemail.assert_not_called()
+        tts_id.reset_mock()
         speech.return_value.async_process_audio_stream = AsyncMock(
             side_effect=[
                 answer.stt.SpeechResult(text, answer.stt.SpeechResultState.SUCCESS)

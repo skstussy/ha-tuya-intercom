@@ -9,7 +9,11 @@ entity: camera.front_door
 
 The card starts with **Intercom controls** collapsed. Expand this row for recordings, motion, photos, speaker, answering service, Audio Sentinel, phone alerts and diagnostics. Each section still opens independently. Closing the group hides private previews and stops playback inside the group. The voicemail banner above it has its own player. Live calls and background services continue. Controls that require administrator access remain hidden from other viewers.
 
-Tap **Incoming call** to open the video here with sound on. On-demand **Live view** starts muted. Tap **Listen** for incoming audio and **Talk** for a compatible speaker connection. The linked event and camera must belong to the same device. See [live view and two-way talk](live-view.md) for stream discovery.
+Tap **Incoming call** to open the video here with sound on. On-demand **Live view** starts muted. Tap **Listen** for incoming audio and **Talk** for a compatible speaker connection. The linked event and camera must belong to the same device. See [live view and two-way talk](live-view.md) for the linked Tuya app requirements.
+
+## Theme
+
+Select **Intercom controls → Theme**. **Home Assistant** follows the selected HA theme. **Classic** restores the original blue design. Preferences apply to this camera in the current browser. You can switch while a call is open.
 
 ## Phone alerts
 
@@ -98,9 +102,7 @@ Both tabs require an administrator with access to the linked camera and doorbell
 
 ### HA clips
 
-1. Open **Live view** on a linked doorbell with a verified go2rtc stream. Tap **Record** in the picture. This captures the matched camera stream, including outdoor audio when available. It does not request your phone microphone. The doorbell microphone may pick up sound from its own speaker.
-2. Tap **Stop** to save. Ending the call or leaving the view also requests a stop. If the dashboard disconnects, the backend expires its recording lease after ten seconds. A very short recording may end before the first keyframe.
-3. Open **Recordings → HA clips**. Choose a clip, then **Open clip** to load the player and **Download MP4** link. No QR login is needed for HA clips.
+Direct live does not create manual clips. For recordings saved by an earlier version, open **Recordings → HA clips**, select a clip and choose **Open clip** or **Download MP4**.
 
 Each doorbell holds up to ten clips of up to 60 seconds and 32 MiB each. High bitrates can shorten a clip. At capacity, download and delete a clip to make room. Files live under Home Assistant’s private `.storage` directory and may be in backups. They survive a restart. Removing the linked entry removes its manual clips, snapshots and voicemail. Protect your backups and downloaded files.
 
@@ -142,6 +144,8 @@ data:
 Administrators can select an English Wyoming pipeline and review messages on this card. Read the [setup and privacy guide](answering.md) before enabling automatic replies. Monitoring and automatic answering are independent.
 
 ## Audio Sentinel
+
+> **Known issue** — On affected models, the physical doorbell button won’t work while Sentinel is listening. Only enable Sentinel if you don’t need the doorbell to ring. If Home Assistant never receives the ring, it can’t pause Sentinel or start the answering service.
 
 Open **Intercom controls → Audio Sentinel** as an administrator with control of the camera. Select sounds and a minimum score, then choose **Start monitoring**. The default selection includes 30 of 60 sounds. Use **Apply** to save changes while running. Monitoring starts off on upgrade from 0.6.6 or earlier. Starting with 0.6.7, HA remembers the on/off setting, selected sounds and threshold through reloads and restarts.
 

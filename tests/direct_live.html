@@ -1,0 +1,139 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Direct live local loopback</title>
+<button id="start">Run synthetic call</button><output></output><home-assistant></home-assistant>
+<script>
+// Real local browser peers. No Tuya connection, hardware microphone or camera.
+const report = document.querySelector("output");
+const root = document.querySelector("home-assistant");
+const dom = root.attachShadow({mode:"open"});
+const camera = "camera.front";
+const canvas = document.createElement("canvas");
+const paint = canvas.getContext("2d");
+const timer = setInterval(()=>paint.fillRect(0,0,16,16),50);
+const video = canvas.captureStream(15).getVideoTracks()[0];
+const context = new AudioContext();
+const outdoor = context.createMediaStreamDestination();
+const source = context.createOscillator();
+const indoor = context.createMediaStreamDestination();
+// The test tone goes to the remote receiver only, never to the local speakers.
+source.connect(indoor);
+source.start();
+const silence = outdoor.stream.getAudioTracks()[0];
+let mic, requests=0, offers=0, releases=0, receive, failure, held=false, permitted=false;
+Object.defineProperty(navigator, "mediaDevices", {value: {
+  async getUserMedia(){
+    requests++;
+    mic = indoor.stream.getAudioTracks()[0].clone();
+    return new MediaStream([mic]);
+  }
+}});
+const remote = new RTCPeerConnection({iceServers:[],bundlePolicy:"max-bundle"});
+remote.onicecandidate = e=>{
+  if(e.candidate) receive({state:"candidate",candidate:e.candidate.candidate});
+};
+async function signal(msg) {
+  if (msg.subscription!==7 || msg.camera!==camera) throw Error("wrong camera");
+  if (msg.kind==="candidate")
+    return remote.addIceCandidate({candidate:msg.value,sdpMLineIndex:0});
+  offers++;
+  const sdp = msg.value.split("\r\n").filter(l=>!/^a=(extmap|candidate:|end-of-candidates)/.test(l)).join("\r\n");
+  if (sdp.length>7000 || !sdp.includes("H264") || !sdp.includes("PCMU") ||
+      sdp.indexOf("m=audio")>sdp.indexOf("m=video")) throw Error("offer shape");
+  await remote.setRemoteDescription({type:"offer",sdp});
+  const [a,v] = remote.getTransceivers();
+  await a.sender.replaceTrack(silence);
+  a.direction="sendrecv";
+  await v.sender.replaceTrack(video);
+  v.direction="sendonly";
+  await remote.setLocalDescription(await remote.createAnswer());
+  receive({state:"answer",sdp:remote.localDescription.sdp});
+  return true;
+}
+const hass = root.hass = {
+  panelUrl:"test",panels:{test:{component_name:"lovelace"}},
+  states:{[camera]:{state:"idle",attributes:{friendly_name:"Local test"}}},
+  connection:{connected:true,async subscribeMessage(cb,msg){
+    if(msg.type!=="tuya_intercom/listen") return async()=>{};
+    if(!msg.live || msg.camera!==camera) throw failure=Error("wrong subscription");
+    receive=cb;
+    cb({state:"listening_session",subscription:7});
+    cb({state:"ready",ice:[]});
+    return async()=>{releases++;};
+  }},
+  async callWS(msg){
+    if(msg.type==="tuya_intercom/live_signal")
+      return signal(msg).catch(e=>{throw failure=e;});
+    if(["auth/sign_path","tuya_intercom/talk_route"].includes(msg.type))
+      throw failure=Error("unexpected bridge");
+    if(msg.action==="keep_audio") return msg.subscription===7 && (!held || permitted);
+    if(msg.action==="talk") return held=true;
+    if(msg.action==="end") {held=false; return true;}
+    return {storage:{state:"Ready"},images:[],sounds:[],selected:[],sentinel:"Off",threshold:0.4,
+      admin:true,sd_linked:true,clips:[],
+      answer:{choices:{},pipeline:"",delivery:"",status:"Ready",voice_percent:65,messages:[]}};
+  }
+};
+</script>
+<script src="../custom_components/tuya_intercom/popup.js"></script>
+<script>
+const card = document.createElement("tuya-intercom-card");
+let view;
+async function wait(test,stage){
+  for(let i=0;i<200;i++){
+    if(failure) throw failure;
+    if(await test()) return;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  throw Error(stage+" "+view?.playback+" "+view?.note.textContent+
+    " connected="+view?.isConnected+" mic="+requests+" releases="+releases);
+}
+document.querySelector("#start").onclick = function(){
+  this.disabled=true;
+  report.textContent="Running";
+  context.resume().catch(()=>{});
+  (async()=>{
+  card.setConfig({entity:camera});
+  card.hass=hass;
+  dom.append(card);
+  card.$("live").click();
+  view=card.$("inline").firstElementChild;
+  await wait(()=>view.playback==="Live · Direct" && view.player.currentTime>0.1,"video");
+  const peer=view.preview.peer, sender=view.preview.sender;
+  if(requests || !sender || sender.track || view.talk.disabled || view.listen.disabled ||
+     view.rec || view.directLive || view.shadowRoot.querySelector("ha-camera-stream")) throw Error("preview controls");
+  view.talk.click();
+  await wait(()=>!view.call && !held,"rejected lease");
+  if(requests) throw Error("microphone before permission");
+  permitted=true;
+  view.talk.click();
+  await wait(()=>view.call?.live && sender.track===mic,"Talk");
+  await wait(async()=>[...(await remote.getStats()).values()].some(r=>
+    r.type==="inbound-rtp" && r.kind==="audio" && r.packetsReceived>0),"audio packets");
+  view.pauseMic.click();
+  if (mic.enabled || !view.call.paused || peer.connectionState!=="connected") throw Error("pause");
+  view.pauseMic.click();
+  if (!mic.enabled || view.call.paused) throw Error("resume mic");
+  view.talk.click();
+  await wait(()=>!sender.track && !held && mic.readyState==="ended","stop");
+  view.talk.click();
+  await wait(()=>view.call?.live && requests===2,"resume");
+  receive({state:"ended"});
+  await wait(()=>peer.connectionState==="closed" && mic.readyState==="ended" &&
+    !held && releases===1 && !view.retry.hidden,"disconnect");
+  if(offers!==1) throw Error("unexpected renegotiation");
+  report.textContent="PASS Direct video, lease denial, Talk packets, stop, resume and disconnect";
+})().catch(e=>report.textContent="FAIL "+e.message).finally(()=>{
+  view?.dismiss();
+  card.remove();
+  remote.close();
+  video.stop();
+  silence.stop();
+  source.stop();
+  context.close();
+  clearInterval(timer);
+  document.title=report.textContent;
+});
+};
+if(location.hash==="#run") document.querySelector("#start").click();
+</script>

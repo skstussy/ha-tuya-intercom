@@ -58,6 +58,7 @@ class NativeCommandSignaling:
         self._direct_ready = False
         self._closed = False
         self._bootstrap_finished = False
+        self._media_started = False
         self._state = "created"
         self._signals = 0
         self._invalid = 0
@@ -77,12 +78,18 @@ class NativeCommandSignaling:
 
     def queue(self, payload: bytes) -> None:
         """Queue a single framed signaling message, with bounded plaintext."""
-        if self._closed or self._bootstrap_finished:
+        if self._closed or self._bootstrap_finished or self._media_started:
             return
         if not 0 < len(payload) <= _MAX_RECORD - 4 or len(self._queued) >= 16:
             raise ValueError("Native command signaling queue limit")
         self._queued.append(payload)
         self._flush()
+
+    def media_started(self) -> None:
+        """Retire the setup offer and candidates, preserving inbound signaling."""
+        self._media_started = True
+        self._queued.clear()
+        self._channel.discard_pending()
 
     def _flush(self) -> None:
         if self._closed or not self._tcp_ready:

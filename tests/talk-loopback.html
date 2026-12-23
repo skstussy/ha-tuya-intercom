@@ -9,18 +9,34 @@ const root = document.querySelector("home-assistant");
 const dom = root.attachShadow({mode:"open"});
 const camera = "camera.front";
 const commands = [];
-let holdingMic = false, holdingVoice = false, closingPolls = 0;
+let holdingMic = false, holdingVoice = false, closingPolls = 0, direct;
 const hass = root.hass = {
   panelUrl:"test", panels:{test:{component_name:"lovelace"}},
   states:{[camera]:{state:"idle", attributes:{friendly_name:"Local test"}},
     "media_player.front":{state:"idle",attributes:{volume_level:0.4}}},
-  connection:{connected:true, async subscribeMessage(){return () => Promise.resolve();}},
+  connection:{connected:true, async subscribeMessage(cb,msg){
+    if (msg.type!=="tuya_intercom/listen") return async()=>{};
+    if (!msg.live) throw Error("expected direct");
+    const socket = direct = new WebSocket();
+    socket.onopen=()=>{};
+    socket.onmessage=({data})=>{
+      const {type,value}=JSON.parse(data);
+      cb(type==="webrtc/answer"?{state:"answer",sdp:value}:{state:"candidate",candidate:value});
+    };
+    cb({state:"listening_session",subscription:91});
+    cb({state:"ready",ice:[]});
+    return async()=>{socket.close();};
+  }},
   hassUrl:path => "https://example.invalid" + path,
   async callWS(msg) {
+    if (msg.type === "tuya_intercom/live_signal") {
+      direct.send(JSON.stringify({type:"webrtc/"+msg.kind,value:msg.value}));
+      return true;
+    }
     if (msg.type === "auth/sign_path") return {path:msg.path};
     if (msg.type === "tuya_intercom/talk_route") return {allowed:true,stream:"front"};
     commands.push(msg.action);
-    if (msg.action === "keep_audio") return msg.subscription === 91 && holdingMic;
+    if (msg.action === "keep_audio") return msg.subscription === 91 && direct.readyState===1;
     if (msg.action === "bridge_status") {
       if (closingPolls>0) {
         closingPolls--;
@@ -58,11 +74,6 @@ const hass = root.hass = {
       answer:{choices:{jarvis:"Jarvis"},pipeline:"jarvis",delivery:"",status:"Ready",voice_percent:65,messages:[]}};
   }
 };
-customElements.define("ha-camera-stream", class extends HTMLElement {
-  connectedCallback() {
-    this.dispatchEvent(new CustomEvent("camera-stream-status-changed",{detail:{disconnected:true}}));
-  }
-});
 const canvas = document.createElement("canvas");
 const paint = canvas.getContext("2d");
 const timer = setInterval(()=>paint.fillRect(0,0,16,16),50);
@@ -135,13 +146,14 @@ window.WebSocket = class {
         } else if (sendVoice && i === 0) {
           t.direction = "recvonly";
           t.setCodecPreferences(RTCRtpReceiver.getCapabilities("audio").codecs.filter(c=>c.mimeType==="audio/PCMU"));
-        } else if (sendVoice) {
-          // Send outdoor sound on a separate incoming channel.
+        } else {
+          // Direct live negotiates a single bidirectional audio transceiver.
           await t.sender.replaceTrack(visitor.stream.getAudioTracks()[0]);
-          t.direction = "sendonly";
+          t.direction = sendVoice ? "sendonly" : "sendrecv";
+          t.setCodecPreferences(RTCRtpReceiver.getCapabilities("audio").codecs.filter(c=>c.mimeType==="audio/PCMU"));
           const {readable,writable} = t.sender.createEncodedStreams();
           readable.pipeTo(writable).catch(e=>{if(this.readyState===1) failure=e;});
-        } else t.direction = "inactive";
+        }
       }
       pc.onicecandidate = e=>{
         if (e.candidate) this.onmessage({data:JSON.stringify({type:"webrtc/candidate",value:e.candidate.candidate})});
@@ -258,66 +270,17 @@ async function waitFor(test, stage) {
     throw Error("read-only player volume fallback");
   view.listen.click();
   if (!view.outside.hidden || view.outputNode || !mic.enabled) throw Error("mute output only");
-  // The doorbell can supply video without any WebRTC audio packets. Simulate
-  // the linked HA return path with 16 kHz PCM while the original mic still sends.
-  let subscribed = 0, released = 0, endListening;
-  const pcm = new Int16Array(1280);
-  for (let i=0;i<pcm.length;i++) pcm[i]=Math.round(9000*Math.sin(2*Math.PI*1250*i/16000));
-  const chunk = btoa(String.fromCharCode(...new Uint8Array(pcm.buffer)));
-  hass.connection.subscribeMessage = async (receive, msg)=>{
-    if (!msg.direct || !msg.renewable || msg.camera!==camera) throw Error("wrong direct audio subscription");
-    subscribed++;
-    endListening = () => receive({state:"ended"});
-    receive({state:"listening_session",subscription:91});
-    const pump = setInterval(()=>receive({source:"direct",pcm:chunk}),80);
-    return async()=>{clearInterval(pump);released++;};
-  };
-  view.hasDirect = true;
-  view.listen.click();
-  view.audioPeer = {getStats:async()=>[]};
-  view.lastPacket = Date.now()-6000;
-  const beforeDirect = audibleFrames;
-  await view.checkAudio();
-  await waitFor(()=>view.incomingAudio.textContent.includes("Receiving sound") &&
-    (!moving || levels(view.outsideMeter)[5]>.35) && audibleFrames > beforeDirect + 10,
-    "direct PCM and ongoing Talk");
-  if (subscribed!==1 || !player.muted || !mic.enabled || offers!==1 ||
-      view.alternate.gain.gain.value.toFixed(2)!=="0.33") throw Error("automatic direct audio handoff");
-  view.expires=Date.now()+11000;
-  view.tick();
-  const beforeKeep=audibleFrames, keptMic=mic;
-  view.keep.click();
-  await waitFor(()=>commands.includes("keep_audio") && audibleFrames>beforeKeep+15,"Keep open with Talk");
-  if (view.expires<Date.now()+110000 || view.audioNotice.hidden===false || !view.alternate?.direct ||
-      subscribed!==1 || mic!==keptMic || released || !view.call?.live) throw Error("Keep open changed audio");
-  blocked();
-  if(!view.call?.live || !mic.enabled || offers!==1 || released) throw Error("manual speech stopped Talk");
-  await waitFor(()=>view.talkPath.textContent.includes("go2rtc sent"), "outbound bridge status");
-  endListening();
-  if (!view.call?.live || !mic.enabled || view.audioNotice.hidden ||
-      !view.audioNotice.textContent.includes("microphone is still on")) throw Error("missing one-way warning");
-  const oldMic = mic, wasSent = audibleFrames;
-  closingPolls=2;
-  view.reconnectTalk.click();
-  await waitFor(()=>view.call?.live && view.remote && audibleFrames>wasSent+12,"fresh microphone offer");
-  if(oldMic.readyState!=="ended" || mic===oldMic || !mic.enabled || requests!==3 ||
-     offers!==2 || released!==1 || peak!==1 || !holdingMic || closingPolls || !view.reconnectTalk.hidden)
-    throw Error("fresh Talk failed to release the previous peer");
-  blocked();
-  closingPolls=2;
   view.close.click();
-  if (released!==1 || peak !== 1 || connections || !commands.includes("end") ||
-      mic.readyState !== "ended") throw Error("release");
+  await waitFor(()=>!connections && !holdingMic && mic.readyState==="ended", "closed direct session");
   card.$("live").click();
-  const reopened = card.$("inline").firstElementChild;
-  await waitFor(()=>reopened.preview?.peer?.connectionState==="connected","reopened after release");
-  if (closingPolls || peak!==1 || requests!==3 || offers!==3 || holdingMic) throw Error("overlapping sessions on reopen");
+  const reopened=card.$("inline").firstElementChild;
+  await waitFor(()=>reopened.playback==="Live · Direct","reopened after release");
+  if (peak!==1 || requests!==2 || offers!==2 || holdingMic) throw Error("overlapping sessions on reopen");
   const beforeReopen = audibleFrames;
   reopened.talk.click();
   await waitFor(()=>reopened.call?.live && audibleFrames>beforeReopen+10,"Talk after reopen");
-  closingPolls=2;
   reopened.close.click();
-  if (connections || mic.readyState!=="ended") throw Error("reopened microphone not released");
+  await waitFor(()=>!connections && !holdingMic && mic.readyState==="ended", "release after reopen");
   await card.testAtDoor();
   if (closingPolls || holdingMic || connections || !commands.includes("test_voice"))
     throw Error("standalone test did not wait for the camera");
@@ -333,8 +296,8 @@ async function waitFor(test, stage) {
   const result = card.$("castState").textContent;
   if (!/Browser [1-9]\d* packets/.test(result) || !/go2rtc [1-9]\d* packets/.test(result))
     throw Error("missing outgoing audio checks " + result);
-  if (requests!==4 || peak!==1 || !commands.includes("end_cast")) throw Error("manual announcement used mic");
-  report.textContent = "PASS · "+result+" · Talk isolated · fresh Talk offer · reopen and Talk · PCMU 440 Hz · return "+returnHz+" Hz · direct PCM 1250 Hz · " + label;
+  if (requests!==3 || peak!==1 || !commands.includes("end_cast")) throw Error("manual announcement used mic");
+  report.textContent = "PASS · "+result+" · Talk isolated · Direct live · reopen and Talk · PCMU 440 Hz · return "+returnHz+" Hz · " + label;
 })().catch(e=>report.textContent="FAIL · "+e.message).finally(()=>{
   clearInterval(timer);
   cameraTrack.stop();

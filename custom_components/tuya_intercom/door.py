@@ -19,7 +19,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.storage import Store
 
-from . import direct_audio
+from . import direct_audio, direct_live
 from .answer import Attendant
 from .audio_model import SOUNDS
 from .call_check import CallCheck
@@ -88,6 +88,7 @@ class Door:
         self.capture_task = None
         self.audio_task = None
         self.renew_audio = None
+        self.live_signal = None
         self.direct_audio = False
         self.next_audio = 0
         self.listener = None
@@ -346,11 +347,12 @@ class Door:
         "type": "tuya_intercom/listen",
         "camera": str,
         vol.Optional("direct"): bool,
+        vol.Optional("live"): bool,
         vol.Optional("renewable"): bool,
     }
 )
 def listen(hass, connection, msg):
-    """One explicit audio test per door. Check the link and both read grants throughout."""
+    """One media session per door. Check the link and permissions throughout."""
     entity = msg["camera"]
     key = msg["id"]
     doors = hass.data.get(DOMAIN, {})
@@ -361,12 +363,14 @@ def listen(hass, connection, msg):
         connection.send_error(key, "unavailable", "Linked camera unavailable")
         return
     check = connection.user.permissions.check_entity
-    direct = msg.get("direct", False)
+    live = msg.get("live", False)
+    direct = live or msg.get("direct", False)
     data = door.video.sd_cache or door.entry.data.get("sd")
 
     def permitted():
         return (
             (not direct or (connection.user.is_admin and bool(data)))
+            and (not live or data is (door.video.sd_cache or door.entry.data.get("sd")))
             and check(entity, POLICY_READ)
             and check(source, POLICY_READ)
             and check(entity, POLICY_CONTROL)
@@ -381,6 +385,8 @@ def listen(hass, connection, msg):
     if direct and (
         device_id not in data.get("device_local_keys", {})
         or door.video.sd_pending
+        or (live and (door.video.task or door.talk_until > monotonic()
+                      or door.cast_until > monotonic()))
         or (door.call_check.native and door.call_check.running)
     ):
         connection.send_error(key, "busy", "Direct audio unavailable")
@@ -411,6 +417,17 @@ def listen(hass, connection, msg):
     async def run():
         owner = asyncio.current_task()
         loop = asyncio.get_running_loop()
+        session = None
+
+        def signal(client, subscription, kind, value):
+            if (
+                client is not connection or key != subscription
+                or owner is not door.audio_task or owner.cancelling()
+                or not session or not allowed()
+            ):
+                return False
+            session.submit(kind, value)
+            return True
 
         def renew(client, subscription):
             if (
@@ -430,10 +447,21 @@ def listen(hass, connection, msg):
                 await door.sentinel.yield_to("Live audio")
                 if not allowed():
                     return
-                if msg.get("renewable"):
+                if live or msg.get("renewable"):
                     door.renew_audio = renew
                     send({"state": "listening_session", "subscription": key})
-                if direct:
+                if live:
+                    session = direct_live.LiveSession(device_id)
+                    door.live_signal = signal
+                    try:
+                        await session.run(hass, data, allowed, send)
+                    except Exception:  # Never disclose signed API responses or SDP.
+                        if allowed():
+                            send({"state": "failed", "stage": session.stage})
+                    else:
+                        if connection.subscriptions.get(key) is cancel:
+                            send({"state": "ended"})
+                elif direct:
                     await direct_audio.relay(hass, data, device_id, allowed, send)
                 else:
                     await relay(hass, manager, device_id, allowed, send)
@@ -441,6 +469,8 @@ def listen(hass, connection, msg):
             if allowed():
                 send({"state": "ended"})
         finally:
+            if door.live_signal is signal:
+                door.live_signal = None
             if door.renew_audio is renew:
                 door.renew_audio = None
             if door.audio_task is asyncio.current_task():
@@ -466,6 +496,34 @@ def listen(hass, connection, msg):
             door.direct_audio = False
 
     task.add_done_callback(finished)
+
+
+@callback
+@websocket_api.websocket_command(
+    {
+        "type": "tuya_intercom/live_signal",
+        "camera": str,
+        "subscription": vol.All(int, vol.Range(min=1)),
+        "kind": vol.In(("offer", "candidate")),
+        "value": vol.All(str, vol.Length(min=1, max=16384)),
+    }
+)
+def live_signal(hass, connection, msg):
+    """Allow signaling only from the owner of the active camera subscription."""
+    if connection.user.is_admin:
+        for door in hass.data.get(DOMAIN, {}).values():
+            if not isinstance(door, Door) or not door.live_signal or door.camera != msg["camera"]:
+                continue
+            try:
+                accepted = door.live_signal(
+                    connection, msg["subscription"], msg["kind"], msg["value"]
+                )
+            except (ValueError, asyncio.QueueFull):
+                break
+            if accepted:
+                connection.send_result(msg["id"], True)
+                return
+    connection.send_error(msg["id"], "unavailable", "Live session unavailable")
 
 
 @websocket_api.websocket_command(
